@@ -70,7 +70,15 @@ const dadosIniciais = {
   margemDesejada: 30
 }
 
-export default function CalculadoraComponent() {
+interface CalculadoraComponentProps {
+  onCalculationComplete?: (results: any, formData: any) => void;
+  isPublicAccess?: boolean;
+}
+
+export default function CalculadoraComponent({ 
+  onCalculationComplete,
+  isPublicAccess = false 
+}: CalculadoraComponentProps = {}) {
   const [dados, setDados] = useState(dadosIniciais)
   const [resultados, setResultados] = useState(null)
   const [etapaAtual, setEtapaAtual] = useState(1)
@@ -255,7 +263,14 @@ export default function CalculadoraComponent() {
     console.log('✅ Resultado da classificação:', viabilidade)
 
     setResultados(resultadosCalculados)
-    setEtapaAtual(5) // Ir para a etapa de resultados
+    
+    // Se for acesso público, chamar callback em vez de mostrar resultados
+    if (isPublicAccess && onCalculationComplete) {
+      onCalculationComplete(resultadosCalculados, dados);
+      return;
+    }
+    
+    setEtapaAtual(5) // Ir para a etapa de resultados apenas se autenticado
   }
 
   const handleNCMSelect = (ncmData) => {
@@ -342,10 +357,14 @@ export default function CalculadoraComponent() {
   return (
     <div className="mx-auto max-w-7xl p-4">
       <div className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">ATENÇÃO: Isso é apenas uma análise prévia!
-Para saber exatamente o valor final, consulte um de nossos especialistas.</h1>
+        <h1 className="text-3xl font-bold text-gray-900 mb-2">
+          {isPublicAccess ? 'Teste Nossa Calculadora Gratuitamente' : 'Calculadora de Viabilidade'}
+        </h1>
         <p className="text-gray-600 text-lg">
-          Sistema completo com busca automática de NCM, PTAX em tempo real, múltiplos modos de frete e análise tributária detalhada
+          {isPublicAccess 
+            ? 'Faça uma simulação completa e veja os resultados após criar sua conta gratuita'
+            : 'Sistema completo com busca automática de NCM, PTAX em tempo real, múltiplos modos de frete e análise tributária detalhada'
+          }
         </p>
       </div>
 

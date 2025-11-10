@@ -37,59 +37,168 @@ export default function HomePage() {
                 Contato
               </button>
             </nav>
-            <div className="hidden md:flex items-center space-x-4">
-              <button 
-                onClick={() => scrollToSection('contato')} 
+            <div className="flex items-center space-x-4">
+              <Link
+                href="/auth/login"
+                className="px-4 py-2 text-sm font-medium text-gray-700 hover:text-blue-600 transition-colors whitespace-nowrap"
+              >
+                Entrar
+              </Link>
+              <Link
+                href="/auth/signup"
                 className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
               >
-                Falar Conosco
-              </button>
+                Criar Conta
+              </Link>
             </div>
           </div>
         </div>
       </header>
 
       {/* Hero Section */}
-      <section className="relative bg-gradient-to-br from-blue-50 to-gray-50 py-20">
-        <div 
-          className="absolute inset-0 opacity-10"
-          style={{
-            backgroundImage: `url('https://readdy.ai/api/search-image?query=modern%20office%20business%20team%20working%20with%20computers%20and%20documents%20international%20trade%20logistics%20warehouse%20background%20professional%20clean%20minimalist%20corporate%20environment%20blue%20and%20gray%20color%20scheme%20natural%20lighting&width=1200&height=600&seq=hero-bg&orientation=landscape')`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center'
-          }}
-        />
+      <section className="relative overflow-hidden bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 py-24 lg:py-32">
+        {/* Background Elements */}
+        <div className="absolute inset-0">
+          <div className="absolute inset-0 bg-gradient-to-br from-blue-600/5 via-indigo-600/10 to-purple-600/5"></div>
+          <div className="absolute top-0 left-0 w-96 h-96 bg-blue-400/20 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2"></div>
+          <div className="absolute bottom-0 right-0 w-96 h-96 bg-indigo-400/20 rounded-full blur-3xl translate-x-1/2 translate-y-1/2"></div>
+          <div className="absolute top-1/2 left-1/2 w-64 h-64 bg-purple-400/10 rounded-full blur-2xl -translate-x-1/2 -translate-y-1/2"></div>
+        </div>
+        
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-            <div className="text-left">
-              <h1 className="text-5xl font-bold text-gray-900 mb-6 leading-tight">
-                Plataforma Exclusiva para
-                <span className="text-blue-600 block">Nossos Clientes</span>
-              </h1>
-              <p className="text-xl text-gray-600 mb-8 leading-relaxed">
-                Gerencie suas importações com total controle e transparência. Uma ferramenta robusta desenvolvida especialmente para otimizar o serviço de assessoria em comércio exterior que prestamos.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-4">
-                <button 
-                  onClick={() => scrollToSection('plataforma')} 
-                  className="bg-blue-600 text-white px-8 py-4 rounded-lg text-lg font-semibold hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Conhecer a Plataforma
-                </button>
-                <button 
-                  onClick={() => scrollToSection('contato')} 
-                  className="border-2 border-blue-600 text-blue-600 px-8 py-4 rounded-lg text-lg font-semibold hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Solicitar Acesso
-                </button>
+          <div className="grid lg:grid-cols-2 gap-16 items-center">
+            <div className="space-y-10">
+              <div className="space-y-6">
+                <div className="inline-flex items-center px-4 py-2 bg-blue-100/80 backdrop-blur-sm rounded-full text-blue-700 text-sm font-medium border border-blue-200/50">
+                  <i className="ri-rocket-line mr-2"></i>
+                  Plataforma Líder em Comércio Exterior
+                </div>
+                
+                <h1 className="text-5xl lg:text-7xl font-bold text-gray-900 leading-tight">
+                  Revolucione seu
+                  <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent block">
+                    Processo de Importação
+                  </span>
+                </h1>
+                
+                <p className="text-xl lg:text-2xl text-gray-600 leading-relaxed font-light">
+                  A plataforma mais avançada para gestão completa de importações e exportações. 
+                  <span className="font-medium text-gray-800">Calcule viabilidade, gerencie documentos e otimize processos</span> 
+                  com inteligência artificial e automação.
+                </p>
+              </div>
+              
+              <div className="flex flex-col sm:flex-row gap-6">
+                <Link href="/auth/signup">
+                  <button className="group relative bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-10 py-5 text-lg font-semibold rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-1 whitespace-nowrap">
+                    <span className="relative z-10 flex items-center">
+                      Começar Gratuitamente
+                      <i className="ri-arrow-right-line ml-2 group-hover:translate-x-1 transition-transform"></i>
+                    </span>
+                    <div className="absolute inset-0 bg-gradient-to-r from-blue-700 to-indigo-700 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                  </button>
+                </Link>
+                
+                <Link href="/calculadora-viabilidade">
+                  <button className="group border-2 border-gray-300 hover:border-blue-5 text-gray-700 hover:text-blue-600 bg-white/80 backdrop-blur-sm hover:bg-blue-50/80 px-10 py-5 text-lg font-semibold rounded-2xl transition-all duration-300 transform hover:-translate-y-1 whitespace-nowrap shadow-lg hover:shadow-xl">
+                    <span className="flex items-center">
+                      <i className="ri-calculator-line mr-2"></i>
+                      Testar Calculadora
+                    </span>
+                  </button>
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-8">
+                <div className="flex items-center space-x-3 bg-white/60 backdrop-blur-sm rounded-xl p-4 border border-white/50">
+                  <div className="w-10 h-10 bg-gradient-to-r from-green-500 to-emerald-5 rounded-full flex items-center justify-center flex-shrink-0">
+                    <i className="ri-check-line text-white text-lg"></i>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-gray-900">Gratuito</div>
+                    <div className="text-sm text-gray-600">Para começar</div>
+                  </div>
+                </div>
+                
+                <div className="flex items-center space-x-3 bg-white/60 backdrop-blur-sm rounded-xl p-4 border border-white/50">
+                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-5 rounded-full flex items-center justify-center flex-shrink-0">
+                    <i className="ri-customer-service-2-line text-white text-lg"></i>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-gray-900">Suporte 24/7</div>
+                    <div className="text-sm text-gray-600">Especializado</div>
+                  </div>
+                </div>
+                
+                <div className="flex items-center space-x-3 bg-white/60 backdrop-blur-sm rounded-xl p-4 border border-white/50">
+                  <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-5 rounded-full flex items-center justify-center flex-shrink-0">
+                    <i className="ri-shield-check-line text-white text-lg"></i>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-gray-900">100% Seguro</div>
+                    <div className="text-sm text-gray-600">Certificado</div>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="relative">
-              <img
-                src="https://readdy.ai/api/search-image?query=modern%20dashboard%20interface%20showing%20import%20export%20data%20charts%20graphs%20logistics%20tracking%20international%20trade%20platform%20computer%20screen%20professional%20business%20analytics%20clean%20blue%20gray%20interface%20design&width=600&height=400&seq=hero-dashboard&orientation=landscape"
-                alt="Dashboard da Plataforma Importe Tech"
-                className="rounded-2xl shadow-2xl w-full object-cover"
-              />
+            
+            <div className="lg:pl-8 relative">
+              <div className="relative">
+                {/* Dashboard Preview Card */}
+                <div className="bg-white/90 backdrop-blur-lg rounded-3xl shadow-2xl border border-white/50 p-8 transform rotate-2 hover:rotate-0 transition-transform duration-500">
+                  <div className="space-y-6">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center space-x-3">
+                        <div className="w-3 h-3 bg-red-500 rounded-full"></div>
+                        <div className="w-3 h-3 bg-yellow-500 rounded-full"></div>
+                        <div className="w-3 h-3 bg-green-500 rounded-full"></div>
+                      </div>
+                      <div className="text-sm text-gray-500">Dashboard</div>
+                    </div>
+                    
+                    <div className="space-y-4">
+                      <div className="h-4 bg-gradient-to-r from-blue-200 to-blue-100 rounded-full"></div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="h-16 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-100"></div>
+                        <div className="h-16 bg-gradient-to-br from-green-50 to-emerald-50 rounded-xl border border-green-100"></div>
+                      </div>
+                      <div className="h-3 bg-gray-100 rounded-full w-3/4"></div>
+                      <div className="h-3 bg-gray-100 rounded-full w-1/2"></div>
+                    </div>
+                  </div>
+                </div>
+                
+                {/* Floating Elements */}
+                <div className="absolute -top-6 -right-6 w-16 h-16 bg-gradient-to-r from-blue-500 to-indigo-500 rounded-2xl shadow-lg flex items-center justify-center transform rotate-12 hover:rotate-0 transition-transform duration-300">
+                  <i className="ri-bar-chart-line text-white text-2xl"></i>
+                </div>
+                
+                <div className="absolute -bottom-4 -left-4 w-12 h-12 bg-gradient-to-r from-green-500 to-emerald-500 rounded-xl shadow-lg flex items-center justify-center transform -rotate-12 hover:rotate-0 transition-transform duration-300">
+                  <i className="ri-check-line text-white text-lg"></i>
+                </div>
+                
+                <div className="absolute top-1/2 -right-8 w-8 h-8 bg-gradient-to-r from-purple-500 to-pink-500 rounded-lg shadow-lg transform rotate-45 hover:rotate-0 transition-transform duration-300"></div>
+              </div>
+            </div>
+          </div>
+          
+          {/* Stats Section */}
+          <div className="mt-20 grid grid-cols-2 md:grid-cols-4 gap-8">
+            <div className="text-center">
+              <div className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent mb-2">500+</div>
+              <div className="text-gray-600 font-medium">Empresas Atendidas</div>
+            </div>
+            <div className="text-center">
+              <div className="text-4xl font-bold bg-gradient-to-r from-green-600 to-emerald-600 bg-clip-text text-transparent mb-2">99.9%</div>
+              <div className="text-gray-600 font-medium">Uptime Garantido</div>
+            </div>
+            <div className="text-center">
+              <div className="text-4xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent mb-2">24/7</div>
+              <div className="text-gray-600 font-medium">Suporte Disponível</div>
+            </div>
+            <div className="text-center">
+              <div className="text-4xl font-bold bg-gradient-to-r from-indigo-600 to-blue-600 bg-clip-text text-transparent mb-2">R$ 2M+</div>
+              <div className="text-gray-600 font-medium">Economizados</div>
             </div>
           </div>
         </div>
@@ -211,7 +320,7 @@ export default function HomePage() {
               <h3 className="text-xl font-bold text-gray-900 mb-4">Compliance & Licenças</h3>
               <p className="text-gray-600">
                 Gestão completa de licenças, certificados e conformidade regulatória 
-                com alertos automáticos de vencimento.
+                com alerta automáticos de vencimento.
               </p>
             </div>
 
@@ -319,8 +428,8 @@ export default function HomePage() {
 
             <div className="space-y-6">
               <img
-                src="https://readdy.ai/api/search-image?query=secure%20business%20platform%20interface%20showing%20charts%20data%20analytics%20professional%20workspace%20modern%20technology%20safety%20security%20icons%20clean%20design%20blue%20gray%20colors&width=600&height=400&seq=security-platform&orientation=landscape"
-                alt="Plataforma Segura"
+                src="https://readdy.ai/api/search-image?query=professional%20business%20team%20working%20together%20in%20modern%20office%20environment%20analyzing%20financial%20data%20and%20security%20protocols%20diverse%20group%20of%20business%20professionals%20collaborating%20on%20secure%20platform%20development%20natural%20lighting%20corporate%20workspace%20realistic%20photography&width=600&height=400&seq=security-team-real&orientation=landscape"
+                alt="Equipe Profissional Trabalhando"
                 className="rounded-2xl shadow-lg object-cover w-full"
               />
               
@@ -430,135 +539,29 @@ export default function HomePage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">Empresa</label>
                   <input 
                     type="text" 
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-5 00 focus:border-transparent"
                     placeholder="Nome da sua empresa"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Telefone</label>
-                  <input 
-                    type="tel" 
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    placeholder="(11) 99999-9999"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Mensagem</label>
                   <textarea 
                     rows={4}
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                    placeholder="Conte-nos sobre suas necessidades de importação..."
-                    maxLength={500}
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    placeholder="Conte-nos sobre sua empresa e necessidades"
                   ></textarea>
-                  <p className="text-xs text-gray-500 mt-1">Máximo 500 caracteres</p>
                 </div>
                 <button 
-                  type="submit" 
-                  className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors whitespace-nowrap"
+                  type="submit"
+                  className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors"
                 >
-                  Enviar Solicitação
+                  Solicitar Acesso
                 </button>
               </form>
             </div>
           </div>
         </div>
       </section>
-
-      {/* Footer */}
-      <footer className="bg-gray-900 text-white py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="col-span-1 md:col-span-2">
-              <img
-                src="https://static.readdy.ai/image/78b629e0819c2fa5ead857f8021c8c90/a134efa4508d2664a10ea0cb83548f83.png"
-                alt="Importe Tech"
-                className="h-12 w-auto object-contain mb-4 filter brightness-0 invert"
-              />
-              <p className="text-gray-300 mb-6 max-w-md">
-                Plataforma exclusiva para gestão completa de importações, 
-                desenvolvida para otimizar nossos serviços de assessoria em comércio exterior.
-              </p>
-              <div className="flex space-x-4">
-                <div className="w-10 h-10 bg-gray-800 rounded-lg flex items-center justify-center hover:bg-blue-600 transition-colors cursor-pointer">
-                  <i className="ri-linkedin-fill text-lg"></i>
-                </div>
-                <div className="w-10 h-10 bg-gray-800 rounded-lg flex items-center justify-center hover:bg-blue-600 transition-colors cursor-pointer">
-                  <i className="ri-instagram-line text-lg"></i>
-                </div>
-                <div className="w-10 h-10 bg-gray-800 rounded-lg flex items-center justify-center hover:bg-blue-600 transition-colors cursor-pointer">
-                  <i className="ri-mail-line text-lg"></i>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <h3 className="text-lg font-semibold mb-4">Links Rápidos</h3>
-              <ul className="space-y-2">
-                <li>
-                  <button onClick={() => scrollToSection('plataforma')} className="text-gray-300 hover:text-blue-400 transition-colors cursor-pointer">
-                    Nossa Plataforma
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => scrollToSection('servicos')} className="text-gray-300 hover:text-blue-400 transition-colors cursor-pointer">
-                    Serviços
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => scrollToSection('vantagens')} className="text-gray-300 hover:text-blue-400 transition-colors cursor-pointer">
-                    Vantagens
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => scrollToSection('contato')} className="text-gray-300 hover:text-blue-400 transition-colors cursor-pointer">
-                    Contato
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="text-lg font-semibold mb-4">Contato</h3>
-              <ul className="space-y-2 text-gray-300">
-                <li className="flex items-center space-x-2">
-                  <i className="ri-phone-line text-sm"></i>
-                  <span>(11) 99999-9999</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <i className="ri-mail-line text-sm"></i>
-                  <span>contato@importetech.com.br</span>
-                </li>
-                <li className="flex items-start space-x-2">
-                  <i className="ri-map-pin-line text-sm mt-1"></i>
-                  <span>Av. Paulista, 1000<br />São Paulo, SP</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="border-t border-gray-800 mt-12 pt-8 flex flex-col md:flex-row justify-between items-center">
-            <div className="text-gray-400 text-sm">
-              © 2024 Importe Tech. Todos os direitos reservados.
-            </div>
-            <div className="flex space-x-6 mt-4 md:mt-0">
-              <button onClick={() => scrollToSection('contato')} className="text-gray-400 hover:text-blue-400 text-sm transition-colors cursor-pointer">
-                Política de Privacidade
-              </button>
-              <button onClick={() => scrollToSection('contato')} className="text-gray-400 hover:text-blue-400 text-sm transition-colors cursor-pointer">
-                Termos de Uso
-              </button>
-              <a 
-                href="https://readdy.ai/?origin=logo" 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="text-gray-400 hover:text-blue-400 text-sm transition-colors"
-              >
-                Made with Readdy
-              </a>
-            </div>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 }

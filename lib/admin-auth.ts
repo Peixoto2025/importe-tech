@@ -1,3 +1,4 @@
+
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -19,6 +20,7 @@ interface CreateUserAdminParams {
 
 export async function createUserAdmin({ email, password, full_name, role }: CreateUserAdminParams) {
   try {
+    // Criar usuário no auth
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email,
       password,
@@ -36,13 +38,46 @@ export async function createUserAdmin({ email, password, full_name, role }: Crea
       throw new Error('Usuário não foi criado');
     }
 
-    const { error: profileError } = await supabaseAdmin
+    // Verificar se o perfil já existe
+    const { data: existingProfile } = await supabaseAdmin
       .from('profiles')
-      .update({ role })
-      .eq('id', authData.user.id);
+      .select('id')
+      .eq('id', authData.user.id)
+      .single();
 
-    if (profileError) {
-      console.warn('Erro ao atualizar role do perfil:', profileError.message);
+    if (existingProfile) {
+      // Se existe, atualizar
+      const { error: updateError } = await supabaseAdmin
+        .from('profiles')
+        .update({ 
+          role,
+          full_name,
+          email,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', authData.user.id);
+
+      if (updateError) {
+        console.error('Erro ao atualizar perfil:', updateError);
+        throw new Error(`Erro ao atualizar perfil: ${updateError.message}`);
+      }
+    } else {
+      // Se não existe, criar
+      const { error: insertError } = await supabaseAdmin
+        .from('profiles')
+        .insert({
+          id: authData.user.id,
+          role,
+          full_name,
+          email,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        });
+
+      if (insertError) {
+        console.error('Erro ao criar perfil:', insertError);
+        throw new Error(`Erro ao criar perfil: ${insertError.message}`);
+      }
     }
 
     return {

@@ -1,10 +1,11 @@
+
 'use client';
 
 interface ContainerLoaderProps {
   message?: string;
 }
 
-export default function ContainerLoader({ message = "Carregando..." }: ContainerLoaderProps) {
+function ContainerLoader({ message = "Carregando..." }: ContainerLoaderProps) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
       <div className="text-center">
@@ -106,3 +107,7 @@ export default function ContainerLoader({ message = "Carregando..." }: Container
     </div>
   );
 }
+
+// Exportar como default e named export
+export default ContainerLoader;
+export { ContainerLoader };

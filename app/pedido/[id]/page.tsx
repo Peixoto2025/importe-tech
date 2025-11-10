@@ -1,3 +1,4 @@
+
 import { Suspense } from 'react';
 import PedidoPageContent from './PedidoPageContent';
 
@@ -8,6 +9,7 @@ export async function generateStaticParams() {
     { id: '3' },
     { id: '4' },
     { id: '5' },
+    { id: '1234' },
     { id: 'SOL-2024-001' },
     { id: 'SOL-2024-002' },
     { id: 'SOL-2024-003' },

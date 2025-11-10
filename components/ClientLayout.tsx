@@ -1,40 +1,101 @@
 
 'use client';
 
-import { RBACProvider } from '@/components/admin/RBACProvider';
-import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
+import { RBACProvider } from './admin/RBACProvider';
+import RouteGuard from './auth/RouteGuard';
 import Header from './Header';
+import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase-client';
 
-export default function ClientLayout({ children }: { children: React.ReactNode }) {
-  const [mounted, setMounted] = useState(false);
+interface ClientLayoutProps {
+  children: React.ReactNode;
+  publicRoutes: string[];
+}
+
+export default function ClientLayout({ children, publicRoutes }: ClientLayoutProps) {
   const pathname = usePathname();
+  const isPublicRoute = publicRoutes.includes(pathname);
+  const isAuthPage = pathname.startsWith('/auth/');
+  const isHomePage = pathname === '/';
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
-    setMounted(true);
+    const checkAuth = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      setIsAuthenticated(!!session);
+    };
+
+    checkAuth();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setIsAuthenticated(!!session);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  // Páginas que não devem mostrar o header
-  const hideHeaderPages = ['/', '/auth/login', '/auth/signup', '/auth/forgot-password'];
-  const shouldShowHeader = mounted && !hideHeaderPages.includes(pathname || '');
-
-  if (!mounted) {
+  // Páginas de autenticação não mostram header
+  if (isAuthPage) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
+      <RBACProvider>
+        <>{children}</>
+      </RBACProvider>
     );
   }
 
+  // Aguarda verificação de autenticação
+  if (isAuthenticated === null) {
+    return (
+      <RBACProvider>
+        <>{children}</>
+      </RBACProvider>
+    );
+  }
+
+  // Página inicial (landing page) - nunca mostra o header do sistema
+  if (isHomePage) {
+    return (
+      <RBACProvider>
+        <>{children}</>
+      </RBACProvider>
+    );
+  }
+
+  // Rotas públicas quando NÃO logado - sem header
+  if (isPublicRoute && !isAuthenticated) {
+    return (
+      <RBACProvider>
+        <>{children}</>
+      </RBACProvider>
+    );
+  }
+
+  // Usuário logado - sempre mostra header (exceto na home)
+  if (isAuthenticated) {
+    return (
+      <RBACProvider>
+        <div className="min-h-screen bg-gray-50">
+          <Header />
+          <main>
+            {children}
+          </main>
+        </div>
+      </RBACProvider>
+    );
+  }
+
+  // Rotas protegidas sem autenticação - redireciona para login
   return (
     <RBACProvider>
-      <div className="min-h-screen bg-gray-50">
-        {shouldShowHeader && <Header />}
-        <main className={shouldShowHeader ? '' : 'min-h-screen'}>
-          {children}
-        </main>
-      </div>
+      <RouteGuard>
+        <div className="min-h-screen bg-gray-50">
+          <Header />
+          <main>
+            {children}
+          </main>
+        </div>
+      </RouteGuard>
     </RBACProvider>
   );
 }

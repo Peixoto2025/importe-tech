@@ -1,3 +1,4 @@
+
 'use client'
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
@@ -44,6 +45,36 @@ export default function Login() {
     }
   }
 
+  const handleDemoLogin = (userType: 'admin' | 'client') => {
+    if (!mountedRef.current) return
+
+    const demoUsers = {
+      admin: {
+        id: 'demo-admin-001',
+        email: 'admin@demo.com',
+        full_name: 'Administrador Demo',
+        user_type: 'admin',
+        role: 'admin'
+      },
+      client: {
+        id: 'demo-client-001', 
+        email: 'cliente@demo.com',
+        full_name: 'Cliente Demo',
+        user_type: 'client',
+        role: 'client'
+      }
+    }
+
+    const user = demoUsers[userType]
+    localStorage.setItem('demo_user', JSON.stringify(user))
+    
+    if (userType === 'admin') {
+      router.replace('/admin')
+    } else {
+      router.replace('/dashboard')
+    }
+  }
+
   const handleLogin = async () => {
     if (!mountedRef.current || loading) return
     
@@ -61,6 +92,17 @@ export default function Login() {
     }
 
     try {
+      // Verificar se é login demo
+      if (email === 'admin@demo.com' && password === 'admin123') {
+        handleDemoLogin('admin')
+        return
+      }
+      
+      if (email === 'cliente@demo.com' && password === 'cliente123') {
+        handleDemoLogin('client')
+        return
+      }
+
       const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password
@@ -98,15 +140,6 @@ export default function Login() {
       if (!signInData.user) {
         if (mountedRef.current) {
           setError('Erro ao fazer login. Tente novamente.')
-          setLoading(false)
-        }
-        return
-      }
-
-      if (!signInData.user.email_confirmed_at) {
-        if (mountedRef.current) {
-          setError('Email não confirmado. Verifique sua caixa de entrada ou reenvie o email de confirmação.')
-          setShowResendEmail(true)
           setLoading(false)
         }
         return
@@ -152,44 +185,6 @@ export default function Login() {
     }
   }
 
-  // Usar useEffect para verificar/criar profile após login
-  useEffect(() => {
-    const checkAndCreateProfile = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser()
-        
-        if (!user || !mountedRef.current) return
-
-        const { data: profile, error: profileError } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', user.id)
-          .single()
-
-        if (profileError && profileError.code === 'PGRST116' && mountedRef.current) {
-          const orgId = crypto.randomUUID()
-          
-          await supabase
-            .from('profiles')
-            .insert({
-              id: user.id,
-              full_name: user.user_metadata?.full_name || 'Usuário',
-              org_id: orgId,
-              role: 'client',
-              is_test: false
-            })
-        }
-      } catch (profileErr) {
-        console.error('Erro ao verificar/criar profile:', profileErr)
-      }
-    }
-
-    // Só executar se componente estiver montado
-    if (mountedRef.current) {
-      checkAndCreateProfile()
-    }
-  }, [])
-
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !loading && mountedRef.current) {
       e.preventDefault()
@@ -201,7 +196,7 @@ export default function Login() {
     <div 
       className="min-h-screen flex items-center justify-center p-6"
       style={{
-        backgroundImage: 'url(https://static.readdy.ai/image/78b629e0819c2fa5ead857f8021c8c90/5facc2c7d253316dd171212ef76e9a4c.png)',
+        backgroundImage: 'url(https://readdy.ai/api/search-image?query=Modern%20office%20workspace%20with%20clean%20white%20background%20and%20subtle%20blue%20accents%20professional%20business%20environment%20minimalist%20design%20soft%20lighting%20technology%20elements&width=1920&height=1080&seq=login-bg&orientation=landscape)',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat'
@@ -217,6 +212,40 @@ export default function Login() {
             className="h-18 w-auto mx-auto"
           />
           <h1 className="text-2xl font-bold text-gray-900">Entrar</h1>
+        </div>
+
+        {/* Botões de Login Demo */}
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
+          <p className="text-sm font-medium text-blue-800 text-center">Acesso Demo</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => handleDemoLogin('admin')}
+              className="bg-red-600 hover:bg-red-700 text-white text-sm font-medium py-2 px-3 rounded-lg transition-colors whitespace-nowrap"
+              disabled={loading}
+            >
+              Admin Demo
+            </button>
+            <button
+              onClick={() => handleDemoLogin('client')}
+              className="bg-green-600 hover:bg-green-700 text-white text-sm font-medium py-2 px-3 rounded-lg transition-colors whitespace-nowrap"
+              disabled={loading}
+            >
+              Cliente Demo
+            </button>
+          </div>
+          <div className="text-xs text-blue-600 space-y-1">
+            <p><strong>Admin:</strong> admin@demo.com / admin123</p>
+            <p><strong>Cliente:</strong> cliente@demo.com / cliente123</p>
+          </div>
+        </div>
+
+        <div className="relative">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-gray-300"></div>
+          </div>
+          <div className="relative flex justify-center text-sm">
+            <span className="px-2 bg-white text-gray-500">ou entre com suas credenciais</span>
+          </div>
         </div>
 
         <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }} className="space-y-4">

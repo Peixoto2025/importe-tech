@@ -14,6 +14,8 @@ interface Notification {
   user_id: string;
   action_url?: string;
   metadata?: any;
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  category?: string;
 }
 
 interface NotificationSystemProps {
@@ -26,33 +28,104 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isOpen, setIsOpen] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'unread' | 'urgent'>('all');
+  const [soundEnabled, setSoundEnabled] = useState(true);
 
   useEffect(() => {
     if (userId) {
       loadNotifications();
       setupRealtimeSubscription();
+      setupAdvancedNotifications();
     }
   }, [userId]);
 
-  const loadNotifications = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(50);
+  const setupAdvancedNotifications = () => {
+    // Configurar notificações baseadas em contexto
+    const contextualSubscriptions = [
+      // Notificações de viabilidade
+      supabase
+        .channel('viability-notifications')
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'simulacoes_viabilidade',
+          filter: `user_id=eq.${userId}`
+        }, (payload) => {
+          handleContextualNotification('viability', payload);
+        }),
 
-      if (error) throw error;
+      // Notificações de RFQ
+      supabase
+        .channel('rfq-notifications')
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'rfqs',
+          filter: `client_id=eq.${userId}`
+        }, (payload) => {
+          handleContextualNotification('rfq', payload);
+        }),
 
-      if (data) {
-        setNotifications(data);
-        setUnreadCount(data.filter(n => !n.read).length);
+      // Notificações de chat
+      supabase
+        .channel('chat-notifications')
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'chat_messages'
+        }, (payload) => {
+          handleContextualNotification('chat', payload);
+        }),
+    ];
+
+    return () => {
+      contextualSubscriptions.forEach(sub => sub.unsubscribe());
+    };
+  };
+
+  const handleContextualNotification = (context: string, payload: any) => {
+    const contextMessages = {
+      viability: {
+        title: 'Nova Análise de Viabilidade',
+        message: 'Sua simulação foi processada com sucesso',
+        type: 'success' as const,
+        priority: 'medium' as const
+      },
+      rfq: {
+        title: 'Atualização do RFQ',
+        message: 'Nova resposta de fornecedor disponível',
+        type: 'info' as const,
+        priority: 'high' as const
+      },
+      chat: {
+        title: 'Nova Mensagem',
+        message: 'Consultor respondeu sua solicitação',
+        type: 'info' as const,
+        priority: 'medium' as const
       }
+    };
+
+    const notification = contextMessages[context as keyof typeof contextMessages];
+    
+    if (notification && soundEnabled) {
+      playNotificationSound(notification.priority);
+    }
+  };
+
+  const playNotificationSound = (priority: string) => {
+    const audioMap = {
+      urgent: '/sounds/urgent.mp3',
+      high: '/sounds/high.mp3',
+      medium: '/sounds/medium.mp3',
+      low: '/sounds/low.mp3'
+    };
+
+    try {
+      const audio = new Audio(audioMap[priority as keyof typeof audioMap] || audioMap.medium);
+      audio.volume = 0.3;
+      audio.play().catch(() => {}); // Ignorar erro se não conseguir reproduzir
     } catch (error) {
-      console.error('Erro ao carregar notificações:', error);
-    } finally {
-      setLoading(false);
+      // Ignorar erro de áudio
     }
   };
 
@@ -72,12 +145,37 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
           setNotifications(prev => [newNotification, ...prev]);
           setUnreadCount(prev => prev + 1);
           
-          // Mostrar notificação do browser se permitido
+          // Notificação do browser com mais detalhes
           if (Notification.permission === 'granted') {
-            new Notification(newNotification.title, {
+            const notification = new Notification(newNotification.title, {
               body: newNotification.message,
-              icon: '/favicon.ico'
+              icon: '/favicon.ico',
+              badge: '/favicon.ico',
+              tag: newNotification.id,
+              requireInteraction: newNotification.priority === 'urgent',
+              actions: [
+                { action: 'view', title: 'Ver Detalhes' },
+                { action: 'dismiss', title: 'Dispensar' }
+              ]
             });
+
+            notification.onclick = () => {
+              window.focus();
+              handleNotificationClick(newNotification);
+              notification.close();
+            };
+          }
+
+          // Som da notificação
+          if (soundEnabled) {
+            playNotificationSound(newNotification.priority || 'medium');
+          }
+
+          // Auto-dismiss para notificações de baixa prioridade
+          if (newNotification.priority === 'low') {
+            setTimeout(() => {
+              markAsRead(newNotification.id);
+            }, 10000);
           }
         }
       )
@@ -86,6 +184,36 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
     return () => {
       subscription.unsubscribe();
     };
+  };
+
+  const loadNotifications = async () => {
+    try {
+      let query = supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (filter === 'unread') {
+        query = query.eq('read', false);
+      } else if (filter === 'urgent') {
+        query = query.eq('priority', 'urgent');
+      }
+
+      const { data, error } = await query;
+
+      if (error) throw error;
+
+      if (data) {
+        setNotifications(data);
+        setUnreadCount(data.filter(n => !n.read).length);
+      }
+    } catch (error) {
+      console.error('Erro ao carregar notificações:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const markAsRead = async (notificationId: string) => {
@@ -160,6 +288,32 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
     }
   };
 
+  const getPriorityIcon = (priority?: string) => {
+    switch (priority) {
+      case 'urgent':
+        return 'ri-alarm-warning-line text-red-600 animate-pulse';
+      case 'high':
+        return 'ri-error-warning-line text-orange-600';
+      case 'medium':
+        return 'ri-information-line text-blue-600';
+      default:
+        return 'ri-notification-3-line text-gray-600';
+    }
+  };
+
+  const getPriorityBg = (priority?: string) => {
+    switch (priority) {
+      case 'urgent':
+        return 'bg-red-50 border-red-200';
+      case 'high':
+        return 'bg-orange-50 border-orange-200';
+      case 'medium':
+        return 'bg-blue-50 border-blue-200';
+      default:
+        return 'bg-gray-50 border-gray-200';
+    }
+  };
+
   const getNotificationIcon = (type: string) => {
     switch (type) {
       case 'success':
@@ -170,19 +324,6 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
         return 'ri-error-warning-line text-red-600';
       default:
         return 'ri-information-line text-blue-600';
-    }
-  };
-
-  const getNotificationBg = (type: string) => {
-    switch (type) {
-      case 'success':
-        return 'bg-green-50 border-green-200';
-      case 'warning':
-        return 'bg-yellow-50 border-yellow-200';
-      case 'error':
-        return 'bg-red-50 border-red-200';
-      default:
-        return 'bg-blue-50 border-blue-200';
     }
   };
 
@@ -204,9 +345,15 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
     }
   }, []);
 
+  const filteredNotifications = notifications.filter(n => {
+    if (filter === 'unread') return !n.read;
+    if (filter === 'urgent') return n.priority === 'urgent';
+    return true;
+  });
+
   return (
     <div className="relative">
-      {/* Botão de notificações */}
+      {/* Botão de notificações aprimorado */}
       <button
         onClick={() => setIsOpen(!isOpen)}
         className="relative flex items-center justify-center w-10 h-10 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-full transition-colors"
@@ -214,13 +361,15 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
       >
         <i className="ri-notification-line text-lg"></i>
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center animate-pulse">
+          <span className={`absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center ${
+            notifications.some(n => n.priority === 'urgent' && !n.read) ? 'animate-pulse' : ''
+          }`}>
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}
       </button>
 
-      {/* Dropdown de notificações */}
+      {/* Dropdown de notificações aprimorado */}
       {isOpen && (
         <>
           <div 
@@ -229,11 +378,20 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
           />
           
           <div className="absolute right-0 mt-2 w-96 bg-white border border-gray-200 rounded-xl shadow-xl z-40 max-h-96 overflow-hidden">
-            {/* Header */}
+            {/* Header aprimorado */}
             <div className="p-4 border-b border-gray-200 bg-gray-50">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold text-gray-900">Notificações</h3>
                 <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => setSoundEnabled(!soundEnabled)}
+                    className={`text-xs px-2 py-1 rounded-full transition-colors ${
+                      soundEnabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                    }`}
+                    title={soundEnabled ? 'Som ativado' : 'Som desativado'}
+                  >
+                    <i className={`ri-${soundEnabled ? 'volume-up' : 'volume-mute'}-line`}></i>
+                  </button>
                   {unreadCount > 0 && (
                     <button
                       onClick={markAllAsRead}
@@ -247,35 +405,58 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
                   </span>
                 </div>
               </div>
+              
+              {/* Filtros */}
+              <div className="flex space-x-1">
+                {['all', 'unread', 'urgent'].map((filterType) => (
+                  <button
+                    key={filterType}
+                    onClick={() => setFilter(filterType as any)}
+                    className={`text-xs px-3 py-1 rounded-full transition-colors ${
+                      filter === filterType
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                  >
+                    {filterType === 'all' && 'Todas'}
+                    {filterType === 'unread' && 'Não lidas'}
+                    {filterType === 'urgent' && 'Urgentes'}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Lista de notificações */}
+            {/* Lista de notificações aprimorada */}
             <div className="max-h-80 overflow-y-auto">
               {loading ? (
                 <div className="p-4 text-center">
                   <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600 mx-auto"></div>
                   <p className="text-sm text-gray-500 mt-2">Carregando...</p>
                 </div>
-              ) : notifications.length === 0 ? (
+              ) : filteredNotifications.length === 0 ? (
                 <div className="p-8 text-center">
                   <i className="ri-notification-off-line text-3xl text-gray-400 mb-2"></i>
-                  <p className="text-sm text-gray-500">Nenhuma notificação</p>
+                  <p className="text-sm text-gray-500">
+                    {filter === 'unread' ? 'Nenhuma notificação não lida' :
+                     filter === 'urgent' ? 'Nenhuma notificação urgente' :
+                     'Nenhuma notificação'}
+                  </p>
                 </div>
               ) : (
                 <div className="divide-y divide-gray-100">
-                  {notifications.map((notification) => (
+                  {filteredNotifications.map((notification) => (
                     <div
                       key={notification.id}
                       className={`p-4 hover:bg-gray-50 cursor-pointer transition-colors ${
                         !notification.read ? 'bg-blue-50' : ''
-                      }`}
+                      } ${notification.priority === 'urgent' ? 'border-l-4 border-red-500' : ''}`}
                       onClick={() => handleNotificationClick(notification)}
                     >
                       <div className="flex items-start space-x-3">
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                          getNotificationBg(notification.type)
+                          getPriorityBg(notification.priority)
                         }`}>
-                          <i className={`${getNotificationIcon(notification.type)} text-sm`}></i>
+                          <i className={`${getPriorityIcon(notification.priority)} text-sm`}></i>
                         </div>
                         
                         <div className="flex-1 min-w-0">
@@ -284,6 +465,11 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
                               !notification.read ? 'text-gray-900' : 'text-gray-700'
                             }`}>
                               {notification.title}
+                              {notification.priority === 'urgent' && (
+                                <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full">
+                                  URGENTE
+                                </span>
+                              )}
                             </h4>
                             <div className="flex items-center space-x-1">
                               {!notification.read && (
@@ -306,9 +492,16 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
                             {notification.message}
                           </p>
                           
-                          <p className="text-xs text-gray-500 mt-2">
-                            {formatTime(notification.created_at)}
-                          </p>
+                          <div className="flex items-center justify-between mt-2">
+                            <p className="text-xs text-gray-500">
+                              {formatTime(notification.created_at)}
+                            </p>
+                            {notification.category && (
+                              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
+                                {notification.category}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -317,15 +510,20 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
               )}
             </div>
 
-            {/* Footer */}
+            {/* Footer aprimorado */}
             {notifications.length > 0 && (
               <div className="p-3 border-t border-gray-200 bg-gray-50">
-                <button
-                  onClick={() => setIsOpen(false)}
-                  className="w-full text-center text-sm text-blue-600 hover:text-blue-800 font-medium"
-                >
-                  Ver todas as notificações
-                </button>
+                <div className="flex justify-between items-center">
+                  <button
+                    onClick={() => setIsOpen(false)}
+                    className="text-sm text-blue-600 hover:text-blue-800 font-medium"
+                  >
+                    Ver todas as notificações
+                  </button>
+                  <div className="text-xs text-gray-500">
+                    {filteredNotifications.length} de {notifications.length}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -335,13 +533,15 @@ export default function NotificationSystem({ userId, onNotificationClick }: Noti
   );
 }
 
-// Hook para criar notificações
+// Hook aprimorado para criar notificações
 export const useNotifications = () => {
   const createNotification = async (
     userId: string,
     title: string,
     message: string,
     type: 'info' | 'success' | 'warning' | 'error' = 'info',
+    priority: 'low' | 'medium' | 'high' | 'urgent' = 'medium',
+    category?: string,
     actionUrl?: string,
     metadata?: any
   ) => {
@@ -353,6 +553,8 @@ export const useNotifications = () => {
           title,
           message,
           type,
+          priority,
+          category,
           action_url: actionUrl,
           metadata,
           read: false
@@ -371,6 +573,8 @@ export const useNotifications = () => {
     title: string;
     message: string;
     type?: 'info' | 'success' | 'warning' | 'error';
+    priority?: 'low' | 'medium' | 'high' | 'urgent';
+    category?: string;
     action_url?: string;
     metadata?: any;
   }>) => {
@@ -380,6 +584,7 @@ export const useNotifications = () => {
         .insert(notifications.map(n => ({
           ...n,
           type: n.type || 'info',
+          priority: n.priority || 'medium',
           read: false
         })));
 
@@ -391,8 +596,58 @@ export const useNotifications = () => {
     }
   };
 
+  const createSmartNotification = async (
+    userId: string,
+    context: 'viability' | 'rfq' | 'chat' | 'system',
+    data: any
+  ) => {
+    const contextConfig = {
+      viability: {
+        title: 'Análise de Viabilidade Concluída',
+        message: `Simulação #${data.id} processada - Margem: ${data.margin}%`,
+        type: 'success' as const,
+        priority: 'medium' as const,
+        category: 'viabilidade'
+      },
+      rfq: {
+        title: 'Nova Cotação Recebida',
+        message: `${data.supplier_name} enviou proposta para RFQ #${data.rfq_id}`,
+        type: 'info' as const,
+        priority: 'high' as const,
+        category: 'cotacao'
+      },
+      chat: {
+        title: 'Nova Mensagem',
+        message: `${data.sender_name}: ${data.preview}`,
+        type: 'info' as const,
+        priority: 'medium' as const,
+        category: 'chat'
+      },
+      system: {
+        title: data.title || 'Notificação do Sistema',
+        message: data.message,
+        type: data.type || 'info' as const,
+        priority: data.priority || 'low' as const,
+        category: 'sistema'
+      }
+    };
+
+    const config = contextConfig[context];
+    return await createNotification(
+      userId,
+      config.title,
+      config.message,
+      config.type,
+      config.priority,
+      config.category,
+      data.action_url,
+      data
+    );
+  };
+
   return {
     createNotification,
-    createBulkNotifications
+    createBulkNotifications,
+    createSmartNotification
   };
 };

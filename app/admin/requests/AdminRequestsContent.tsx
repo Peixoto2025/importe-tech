@@ -1,510 +1,711 @@
 
 'use client';
-import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase-client';
 
-type Req = {
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { supabase } from '@/lib/supabase-client';
+import KanbanBoard from './KanbanBoard';
+import RequestModal from './RequestModal';
+import { Button } from '@/components/ui/Button';
+
+interface SourcingRequest {
   id: string;
   title: string;
-  status: string;
-  created_by: string | null;
-  assigned_to: string | null;
-  sla_due: string | null;
-  created_at: string;
-  description?: string;
-  quantity?: number;
+  description: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  quantity: number;
   target_price_usd?: number;
-  supplier_url?: string;
-};
+  created_at: string;
+  updated_at: string;
+  created_by: string;
+  assigned_to?: string;
+  due_date?: string;
+  profiles?: {
+    full_name?: string;
+    email?: string;
+    company?: string;
+  };
+  rfq_items?: Array<{
+    id: string;
+    product_name: string;
+    description: string;
+    quantity: number;
+    target_price_usd?: number;
+    supplier_url?: string;
+    comments?: string;
+  }>;
+  sourcing_attachment?: Array<{
+    id: string;
+    file_name: string;
+    file_url: string;
+    file_size: number;
+    mime: string;
+  }>;
+}
 
-type StatusColor = {
-  [key: string]: string;
-};
+interface AdminRequestsContentProps {
+  selectedClient?: string;
+}
 
-const statusColors: StatusColor = {
-  novo: 'bg-yellow-100 text-yellow-800',
-  pending: 'bg-yellow-100 text-yellow-800',
-  in_progress: 'bg-blue-100 text-blue-800',
-  completed: 'bg-green-100 text-green-800',
-  cancelled: 'bg-red-100 text-red-800',
-};
+export default function AdminRequestsContent({ selectedClient }: AdminRequestsContentProps) {
+  const [requests, setRequests] = useState<SourcingRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedRequest, setSelectedRequest] = useState<SourcingRequest | null>(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
+  const [filters, setFilters] = useState({
+    status: '',
+    priority: '',
+    search: '',
+    assignedTo: ''
+  });
 
-export default function AdminRequestsContent({ selectedClient }: { selectedClient?: string }) {
-  const [rows, setRows] = useState<Req[]>([]);
-  const [me, setMe] = useState<string | undefined>();
-  const [loading, setLoading] = useState(false);
-  const [selectedRequest, setSelectedRequest] = useState<Req | null>(null);
-  const [filterStatus, setFilterStatus] = useState<string>('all');
+  // Refs para controle de estado e evitar loops
+  const loadingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  const load = async () => {
+  // Função de carregamento otimizada sem loops
+  const loadRequests = useCallback(async () => {
+    // Evitar múltiplas chamadas simultâneas
+    if (loadingRef.current) return;
+    
     try {
-      const s = await supabase.auth.getUser();
-      setMe(s.data.user?.id);
-      
-      let query = supabase
-        .from('sourcing_requests')
-        .select('id,title,status,created_by,assigned_to,sla_due,created_at,description,quantity,target_price_usd,supplier_url')
-        .order('created_at', { ascending: false });
-      
-      if (filterStatus !== 'all') {
-        query = query.eq('status', filterStatus);
+      loadingRef.current = true;
+      setLoading(true);
+      setError(null);
+
+      // Cancelar requisição anterior se existir
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
       }
       
-      const { data } = await query;
-      console.log('Admin carregou solicitações:', data?.length || 0);
-      setRows(data || []);
-    } catch (error) {
-      console.error('Erro ao carregar solicitações:', error);
-    }
-  };
+      abortControllerRef.current = new AbortController();
 
-  const assignToMe = async (id: string) => {
-    if (!me) return;
-    setLoading(true);
+      // Query otimizada com relacionamento correto
+      let query = supabase
+        .from('sourcing_requests')
+        .select(`
+          id,
+          title,
+          description,
+          status,
+          priority,
+          quantity,
+          target_price_usd,
+          created_at,
+          updated_at,
+          created_by,
+          assigned_to,
+          due_date,
+          profiles!sourcing_requests_created_by_fkey (
+            full_name,
+            email,
+            company
+          ),
+          sourcing_attachment (
+            id,
+            file_name,
+            file_url,
+            file_size,
+            mime
+          )
+        `)
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      // Filtrar por cliente se selecionado
+      if (selectedClient && selectedClient !== '') {
+        query = query.eq('created_by', selectedClient);
+      }
+
+      const { data: sourcingData, error: sourcingError } = await query
+        .abortSignal(abortControllerRef.current.signal);
+
+      if (sourcingError) {
+        // Se erro de relacionamento, tentar query simplificada
+        if (sourcingError.message.includes('relationship')) {
+          console.warn('Erro de relacionamento, tentando query simplificada:', sourcingError.message);
+          
+          const { data: simpleData, error: simpleError } = await supabase
+            .from('sourcing_requests')
+            .select(`
+              id,
+              title,
+              description,
+              status,
+              priority,
+              quantity,
+              target_price_usd,
+              created_at,
+              updated_at,
+              created_by,
+              assigned_to,
+              due_date
+            `)
+            .order('created_at', { ascending: false })
+            .limit(100)
+            .abortSignal(abortControllerRef.current.signal);
+
+          if (simpleError) {
+            throw new Error(`Erro ao carregar solicitações: ${simpleError.message}`);
+          }
+
+          // Carregar profiles separadamente
+          if (simpleData && simpleData.length > 0) {
+            const userIds = [...new Set(simpleData.map(r => r.created_by))];
+            const { data: profilesData } = await supabase
+              .from('profiles')
+              .select('id, full_name, email, company')
+              .in('id', userIds)
+              .abortSignal(abortControllerRef.current.signal);
+
+            // Mapear profiles para requests
+            const profilesMap = new Map();
+            if (profilesData) {
+              profilesData.forEach(profile => {
+                profilesMap.set(profile.id, profile);
+              });
+            }
+
+            const processedData = simpleData.map(request => ({
+              ...request,
+              profiles: profilesMap.get(request.created_by) || null,
+              rfq_items: [],
+              sourcing_attachment: []
+            }));
+
+            if (mountedRef.current) {
+              setRequests(processedData);
+              console.log('Solicitações carregadas (modo simplificado):', processedData.length);
+            }
+            return;
+          }
+        } else {
+          throw new Error(`Erro ao carregar solicitações: ${sourcingError.message}`);
+        }
+      }
+
+      if (!mountedRef.current) return;
+
+      // Processar dados sem loops aninhados
+      const processedRequests = (sourcingData || []).map(request => ({
+        ...request,
+        rfq_items: [] // Inicializar vazio para evitar loops
+      }));
+
+      // Carregar RFQ items em lote separado se necessário
+      if (processedRequests.length > 0) {
+        try {
+          const requestIds = processedRequests.map(r => r.created_by);
+          const { data: rfqData } = await supabase
+            .from('rfqs')
+            .select(`
+              user_id,
+              title,
+              rfq_items (
+                id,
+                product_name,
+                description,
+                quantity,
+                target_price_usd,
+                supplier_url,
+                comments
+              )
+            `)
+            .in('user_id', requestIds)
+            .order('created_at', { ascending: false })
+            .limit(50)
+            .abortSignal(abortControllerRef.current.signal);
+
+          if (rfqData && mountedRef.current) {
+            // Mapear RFQ items para requests correspondentes
+            const rfqMap = new Map();
+            rfqData.forEach(rfq => {
+              const key = `${rfq.user_id}_${rfq.title}`;
+              if (!rfqMap.has(key)) {
+                rfqMap.set(key, rfq.rfq_items || []);
+              }
+            });
+
+            // Atualizar requests com RFQ items
+            processedRequests.forEach(request => {
+              const key = `${request.created_by}_${request.title}`;
+              request.rfq_items = rfqMap.get(key) || [];
+            });
+          }
+        } catch (rfqError) {
+          console.warn('Erro ao carregar RFQ items:', rfqError);
+          // Continuar sem RFQ items em caso de erro
+        }
+      }
+
+      if (mountedRef.current) {
+        setRequests(processedRequests);
+        console.log('Solicitações carregadas:', processedRequests.length);
+      }
+
+    } catch (err) {
+      console.error('Erro ao carregar solicitações:', err);
+      if (mountedRef.current && !abortControllerRef.current?.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Erro ao carregar solicitações');
+      }
+    } finally {
+      loadingRef.current = false;
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [selectedClient]);
+
+  // Função de atualização de status otimizada
+  const handleStatusUpdate = useCallback(async (requestId: string, newStatus: string, comments?: string) => {
     try {
-      const { error } = await supabase
+      // Atualizar status da solicitação
+      const { error: updateError } = await supabase
         .from('sourcing_requests')
         .update({ 
-          assigned_to: me, 
-          status: 'in_progress',
-          sla_due: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() // 7 dias
+          status: newStatus,
+          updated_at: new Date().toISOString()
         })
-        .eq('id', id);
-      
-      if (error) throw error;
-      await load();
-    } catch (error) {
-      alert('Erro ao atribuir solicitação');
-    } finally {
-      setLoading(false);
-    }
-  };
+        .eq('id', requestId);
 
-  const updateStatus = async (id: string, newStatus: string) => {
-    setLoading(true);
-    try {
-      const { error } = await supabase
-        .from('sourcing_requests')
-        .update({ status: newStatus })
-        .eq('id', id);
-      
-      if (error) throw error;
-      await load();
-    } catch (error) {
-      alert('Erro ao atualizar status');
-    } finally {
-      setLoading(false);
-    }
-  };
+      if (updateError) {
+        throw new Error(`Erro ao atualizar status: ${updateError.message}`);
+      }
 
-  const unassign = async (id: string) => {
-    setLoading(true);
-    try {
-      const { error } = await supabase
-        .from('sourcing_requests')
-        .update({ 
-          assigned_to: null, 
-          status: 'novo',
-          sla_due: null 
-        })
-        .eq('id', id);
-      
-      if (error) throw error;
-      await load();
-    } catch (error) {
-      alert('Erro ao desatribuir solicitação');
-    } finally {
-      setLoading(false);
-    }
-  };
+      // Encontrar a solicitação para obter informações do usuário
+      const request = requests.find(r => r.id === requestId);
+      if (request) {
+        // Criar notificação para o cliente
+        const statusLabels = {
+          pending: 'Pendente',
+          in_progress: 'Em Andamento',
+          completed: 'Concluída',
+          cancelled: 'Cancelada'
+        };
 
-  // Escutar eventos de filtro das ações rápidas
+        try {
+          await supabase
+            .from('notifications')
+            .insert({
+              user_id: request.created_by,
+              title: 'Status da Solicitação Atualizado',
+              message: `Sua solicitação "${request.title}" foi atualizada para: ${statusLabels[newStatus as keyof typeof statusLabels]}${comments ? `. Comentários: ${comments}` : ''}`,
+              type: 'sourcing_update',
+              data: {
+                request_id: requestId,
+                old_status: request.status,
+                new_status: newStatus,
+                comments: comments
+              },
+              created_at: new Date().toISOString()
+            });
+        } catch (notifError) {
+          console.warn('Erro ao criar notificação:', notifError);
+        }
+      }
+
+      // Atualizar estado local sem recarregar tudo
+      setRequests(prev => prev.map(req => 
+        req.id === requestId 
+          ? { ...req, status: newStatus as any, updated_at: new Date().toISOString() }
+          : req
+      ));
+      
+      // Fechar modal
+      setIsModalOpen(false);
+      setSelectedRequest(null);
+
+    } catch (err) {
+      console.error('Erro ao atualizar status:', err);
+      alert(err instanceof Error ? err.message : 'Erro ao atualizar status');
+    }
+  }, [requests]);
+
+  // Handlers memoizados
+  const handleRequestClick = useCallback((request: SourcingRequest) => {
+    setSelectedRequest(request);
+    setIsModalOpen(true);
+  }, []);
+
+  const resetFilters = useCallback(() => {
+    setFilters({ status: '', priority: '', search: '', assignedTo: '' });
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    setIsModalOpen(false);
+    setSelectedRequest(null);
+  }, []);
+
+  // Effect otimizado
   useEffect(() => {
+    mountedRef.current = true;
+    loadRequests();
+    
+    // Listener para filtros externos
     const handleFilterEvent = (event: CustomEvent) => {
-      const { status } = event.detail;
-      setFilterStatus(status);
+      if (event.detail?.status) {
+        setFilters(prev => ({ ...prev, status: event.detail.status }));
+      }
     };
 
     window.addEventListener('filterRequests', handleFilterEvent as EventListener);
-    return () => {
-      window.removeEventListener('filterRequests', handleFilterEvent as EventListener);
-    };
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [filterStatus]);
-
-  useEffect(() => {
-    const ch = supabase
-      .channel('admin_requests')
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'sourcing_requests' },
-        (payload) => {
-          console.log('Admin recebeu nova solicitação:', payload);
-          load();
-          // Notificação discreta
-          const notification = document.createElement('div');
-          notification.textContent = 'Nova solicitação recebida!';
-          notification.className = 'fixed top-4 right-4 bg-green-500 text-white px-6 py-3 rounded-lg shadow-lg z-50 font-medium';
-          document.body.appendChild(notification);
-          setTimeout(() => notification.remove(), 4000);
-        }
-      )
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'sourcing_requests' },
-        () => load()
-      )
-      .subscribe();
     
     return () => {
-      supabase.removeChannel(ch);
+      mountedRef.current = false;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      window.removeEventListener('filterRequests', handleFilterEvent as EventListener);
     };
-  }, []);
+  }, [loadRequests]);
 
-  const getStatusText = (status: string) => {
-    const statusMap: { [key: string]: string } = {
-      novo: 'Novo',
-      pending: 'Pendente',
-      in_progress: 'Em Andamento',
-      completed: 'Concluído',
-      cancelled: 'Cancelado'
-    };
-    return statusMap[status] || status;
-  };
-
-  const filteredRows = rows.filter(r => {
-    if (filterStatus === 'all') return true;
-    return r.status === filterStatus;
+  // Filtros otimizados sem loops aninhados
+  const filteredRequests = requests.filter(request => {
+    if (filters.status && request.status !== filters.status) return false;
+    if (filters.priority && request.priority !== filters.priority) return false;
+    
+    if (filters.search) {
+      const searchLower = filters.search.toLowerCase();
+      const matchesTitle = request.title.toLowerCase().includes(searchLower);
+      const matchesDescription = request.description.toLowerCase().includes(searchLower);
+      const matchesName = request.profiles?.full_name?.toLowerCase().includes(searchLower);
+      const matchesCompany = request.profiles?.company?.toLowerCase().includes(searchLower);
+      
+      if (!matchesTitle && !matchesDescription && !matchesName && !matchesCompany) {
+        return false;
+      }
+    }
+    
+    return true;
   });
 
-  const myRequests = rows.filter(r => r.assigned_to === me);
-  const unassignedRequests = rows.filter(r => !r.assigned_to || r.status === 'novo');
-  const newRequests = rows.filter(r => r.status === 'novo');
+  // Funções de estilo memoizadas
+  const getStatusColor = useCallback((status: string) => {
+    switch (status) {
+      case 'pending': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+      case 'in_progress': return 'bg-blue-100 text-blue-800 border-blue-200';
+      case 'completed': return 'bg-green-100 text-green-800 border-green-200';
+      case 'cancelled': return 'bg-red-100 text-red-800 border-red-200';
+      default: return 'bg-gray-100 text-gray-800 border-gray-200';
+    }
+  }, []);
+
+  const getStatusLabel = useCallback((status: string) => {
+    switch (status) {
+      case 'pending': return 'Pendente';
+      case 'in_progress': return 'Em Andamento';
+      case 'completed': return 'Concluída';
+      case 'cancelled': return 'Cancelada';
+      default: return status;
+    }
+  }, []);
+
+  const getPriorityColor = useCallback((priority: string) => {
+    switch (priority) {
+      case 'low': return 'bg-gray-100 text-gray-800';
+      case 'medium': return 'bg-blue-100 text-blue-800';
+      case 'high': return 'bg-orange-100 text-orange-800';
+      case 'urgent': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  }, []);
+
+  const getPriorityLabel = useCallback((priority: string) => {
+    switch (priority) {
+      case 'low': return 'Baixa';
+      case 'medium': return 'Média';
+      case 'high': return 'Alta';
+      case 'urgent': return 'Urgente';
+      default: return priority;
+    }
+  }, []);
+
+  // Calcular estatísticas de forma otimizada
+  const stats = {
+    pending: requests.filter(r => r.status === 'pending').length,
+    in_progress: requests.filter(r => r.status === 'in_progress').length,
+    completed: requests.filter(r => r.status === 'completed').length,
+    total: requests.length
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">Carregando solicitações...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="text-center py-12">
+        <div className="text-red-500 mb-4">
+          <i className="ri-error-warning-line text-4xl"></i>
+        </div>
+        <h3 className="text-lg font-medium text-gray-900 mb-2">Erro ao carregar dados</h3>
+        <p className="text-gray-600 mb-4">{error}</p>
+        <Button onClick={loadRequests}>
+          <i className="ri-refresh-line mr-2"></i>
+          Tentar Novamente
+        </Button>
+      </div>
+    );
+  }
 
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-6">
+    <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-gray-900">
-          Gerenciar Solicitações
-        </h1>
-        <div className="flex items-center gap-4">
-          <div className="text-sm text-gray-600">
-            Total: <span className="font-semibold">{rows.length}</span> | 
-            Novas: <span className="font-semibold text-yellow-600">{newRequests.length}</span> |
-            Minhas: <span className="font-semibold text-blue-600">{myRequests.length}</span> | 
-            Não atribuídas: <span className="font-semibold text-orange-600">{unassignedRequests.length}</span>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Solicitações de Sourcing</h1>
+          <p className="text-gray-600">Gerencie todas as solicitações de sourcing dos clientes</p>
+        </div>
+        <div className="flex items-center space-x-3">
+          <div className="flex bg-gray-100 rounded-lg p-1">
+            <button
+              onClick={() => setViewMode('kanban')}
+              className={`px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                viewMode === 'kanban'
+                  ? 'bg-white text-blue-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <i className="ri-layout-column-line mr-2"></i>
+              Kanban
+            </button>
+            <button
+              onClick={() => setViewMode('table')}
+              className={`px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                viewMode === 'table'
+                  ? 'bg-white text-blue-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <i className="ri-table-line mr-2"></i>
+              Tabela
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Filtros */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => setFilterStatus('all')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            filterStatus === 'all' 
-              ? 'bg-gray-900 text-white' 
-              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-          }`}
-        >
-          Todas ({rows.length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('novo')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            filterStatus === 'novo' 
-              ? 'bg-yellow-500 text-white' 
-              : 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
-          }`}
-        >
-          Novas ({rows.filter(r => r.status === 'novo').length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('pending')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            filterStatus === 'pending' 
-              ? 'bg-yellow-500 text-white' 
-              : 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
-          }`}
-        >
-          Pendentes ({rows.filter(r => r.status === 'pending').length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('in_progress')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            filterStatus === 'in_progress' 
-              ? 'bg-blue-500 text-white' 
-              : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-          }`}
-        >
-          Em Andamento ({rows.filter(r => r.status === 'in_progress').length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('completed')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            filterStatus === 'completed' 
-              ? 'bg-green-500 text-white' 
-              : 'bg-green-100 text-green-800 hover:bg-green-200'
-          }`}
-        >
-          Concluídas ({rows.filter(r => r.status === 'completed').length})
-        </button>
+      {/* Filters */}
+      <div className="bg-white p-4 rounded-lg border border-gray-200">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Buscar</label>
+            <input
+              type="text"
+              value={filters.search}
+              onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
+              placeholder="Título, descrição, cliente..."
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <select
+              value={filters.status}
+              onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value }))}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm pr-8"
+            >
+              <option value="">Todos os status</option>
+              <option value="pending">Pendente</option>
+              <option value="in_progress">Em Andamento</option>
+              <option value="completed">Concluída</option>
+              <option value="cancelled">Cancelada</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Prioridade</label>
+            <select
+              value={filters.priority}
+              onChange={(e) => setFilters(prev => ({ ...prev, priority: e.target.value }))}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm pr-8"
+            >
+              <option value="">Todas as prioridades</option>
+              <option value="low">Baixa</option>
+              <option value="medium">Média</option>
+              <option value="high">Alta</option>
+              <option value="urgent">Urgente</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <Button
+              variant="outline"
+              onClick={resetFilters}
+              className="w-full whitespace-nowrap"
+            >
+              <i className="ri-filter-off-line mr-2"></i>
+              Limpar Filtros
+            </Button>
+          </div>
+        </div>
       </div>
 
-      {/* Lista de Solicitações */}
-      <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
-        {filteredRows.length === 0 ? (
-          <div className="p-8 text-center text-gray-500">
-            <i className="ri-inbox-line text-4xl mb-4 block text-gray-400"></i>
-            <p className="text-lg font-medium mb-2">Nenhuma solicitação encontrada</p>
-            <p className="text-sm">
-              {filterStatus === 'all' 
-                ? 'Não há solicitações para mostrar.' 
-                : `Não há solicitações com status "${getStatusText(filterStatus)}".`
-              }
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y">
-            {filteredRows.map(r => (
-              <div key={r.id} className={`p-4 hover:bg-gray-50 transition-colors ${r.status === 'novo' ? 'bg-yellow-50 border-l-4 border-yellow-400' : ''}`}>
-                <div className="flex items-start justify-between">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-2">
-                      <h3 className="font-semibold text-gray-900 truncate">
-                        {r.title}
-                      </h3>
-                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusColors[r.status] || 'bg-gray-100 text-gray-800'}`}>
-                        {getStatusText(r.status)}
-                      </span>
-                      {r.status === 'novo' && (
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 animate-pulse">
-                          NOVA!
-                        </span>
-                      )}
-                      {r.assigned_to === me && (
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                          Atribuída a mim
-                        </span>
-                      )}
-                    </div>
-                    
-                    {r.description && (
-                      <p className="text-sm text-gray-600 mb-2 line-clamp-2">
-                        {r.description}
-                      </p>
-                    )}
-                    
-                    <div className="flex flex-wrap gap-4 text-xs text-gray-500">
-                      <span>
-                        <i className="ri-calendar-line mr-1"></i>
-                        {new Date(r.created_at).toLocaleDateString('pt-BR')}
-                      </span>
-                      {r.quantity && (
-                        <span>
-                          <i className="ri-stack-line mr-1"></i>
-                          Qtd: {r.quantity}
-                        </span>
-                      )}
-                      {r.target_price_usd && (
-                        <span>
-                          <i className="ri-money-dollar-circle-line mr-1"></i>
-                          Preço alvo: US$ {r.target_price_usd}
-                        </span>
-                      )}
-                      {r.sla_due && (
-                        <span className={`${new Date(r.sla_due) < new Date() ? 'text-red-600 font-medium' : ''}`}>
-                          <i className="ri-alarm-line mr-1"></i>
-                          SLA: {new Date(r.sla_due).toLocaleDateString('pt-BR')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <div className="flex items-center gap-2 ml-4">
-                    <button
-                      onClick={() => setSelectedRequest(r)}
-                      className="p-2 text-gray-400 hover:text-gray-600 transition-colors"
-                      title="Ver detalhes"
-                    >
-                      <i className="ri-eye-line"></i>
-                    </button>
-                    
-                    {(!r.assigned_to || r.status === 'novo') && (
-                      <button
-                        onClick={() => assignToMe(r.id)}
-                        disabled={loading}
-                        className="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 whitespace-nowrap"
-                      >
-                        Atribuir a mim
-                      </button>
-                    )}
-                    
-                    {r.assigned_to === me && r.status !== 'novo' && (
-                      <>
-                        <select
-                          value={r.status}
-                          onChange={(e) => updateStatus(r.id, e.target.value)}
-                          className="text-sm border rounded-lg px-2 py-1"
-                          disabled={loading}
-                        >
-                          <option value="novo">Novo</option>
-                          <option value="pending">Pendente</option>
-                          <option value="in_progress">Em Andamento</option>
-                          <option value="completed">Concluído</option>
-                          <option value="cancelled">Cancelado</option>
-                        </select>
-                        
-                        <button
-                          onClick={() => unassign(r.id)}
-                          disabled={loading}
-                          className="px-3 py-1.5 bg-gray-600 text-white text-sm rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 whitespace-nowrap"
-                          title="Desatribuir"
-                        >
-                          Desatribuir
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Modal de Detalhes */}
-      {selectedRequest && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[80vh] overflow-y-auto">
-            <div className="p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  Detalhes da Solicitação
-                </h2>
-                <button
-                  onClick={() => setSelectedRequest(null)}
-                  className="p-2 text-gray-400 hover:text-gray-600 transition-colors"
-                >
-                  <i className="ri-close-line text-xl"></i>
-                </button>
-              </div>
-              
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Título
-                  </label>
-                  <p className="text-gray-900">{selectedRequest.title}</p>
-                </div>
-                
-                {selectedRequest.description && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Descrição
-                    </label>
-                    <p className="text-gray-900 whitespace-pre-wrap">
-                      {selectedRequest.description}
-                    </p>
-                  </div>
-                )}
-                
-                <div className="grid grid-cols-2 gap-4">
-                  {selectedRequest.quantity && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Quantidade
-                      </label>
-                      <p className="text-gray-900">{selectedRequest.quantity}</p>
-                    </div>
-                  )}
-                  
-                  {selectedRequest.target_price_usd && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Preço Alvo (USD)
-                      </label>
-                      <p className="text-gray-900">US$ {selectedRequest.target_price_usd}</p>
-                    </div>
-                  )}
-                </div>
-                
-                {selectedRequest.supplier_url && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      URL do Fornecedor
-                    </label>
-                    <a 
-                      href={selectedRequest.supplier_url} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-800 break-all"
-                    >
-                      {selectedRequest.supplier_url}
-                    </a>
-                  </div>
-                )}
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Status
-                    </label>
-                    <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium ${statusColors[selectedRequest.status] || 'bg-gray-100 text-gray-800'}`}>
-                      {getStatusText(selectedRequest.status)}
-                    </span>
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Data de Criação
-                    </label>
-                    <p className="text-gray-900">
-                      {new Date(selectedRequest.created_at).toLocaleDateString('pt-BR')}
-                    </p>
-                  </div>
-                </div>
-                
-                {selectedRequest.sla_due && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Data SLA
-                    </label>
-                    <p className={`${new Date(selectedRequest.sla_due) < new Date() ? 'text-red-600 font-medium' : 'text-gray-900'}`}>
-                      {new Date(selectedRequest.sla_due).toLocaleDateString('pt-BR')}
-                    </p>
-                  </div>
-                )}
-              </div>
-              
-              <div className="flex justify-end gap-3 mt-6 pt-4 border-t">
-                <button
-                  onClick={() => setSelectedRequest(null)}
-                  className="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
-                >
-                  Fechar
-                </button>
-                
-                {(!selectedRequest.assigned_to || selectedRequest.status === 'novo') && (
-                  <button
-                    onClick={() => {
-                      assignToMe(selectedRequest.id);
-                      setSelectedRequest(null);
-                    }}
-                    disabled={loading}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-7
-
-                    transition-colors disabled:opacity-50"
-                  >
-                    Atribuir a mim
-                  </button>
-                )}
-              </div>
+      {/* Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-lg border border-gray-200">
+          <div className="flex items-center">
+            <div className="p-2 bg-yellow-100 rounded-lg">
+              <i className="ri-time-line text-yellow-600 text-xl"></i>
+            </div>
+            <div className="ml-3">
+              <p className="text-sm font-medium text-gray-600">Pendentes</p>
+              <p className="text-2xl font-bold text-gray-900">{stats.pending}</p>
             </div>
           </div>
         </div>
+        <div className="bg-white p-4 rounded-lg border border-gray-200">
+          <div className="flex items-center">
+            <div className="p-2 bg-blue-100 rounded-lg">
+              <i className="ri-play-circle-line text-blue-600 text-xl"></i>
+            </div>
+            <div className="ml-3">
+              <p className="text-sm font-medium text-gray-600">Em Andamento</p>
+              <p className="text-2xl font-bold text-gray-900">{stats.in_progress}</p>
+            </div>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-lg border border-gray-200">
+          <div className="flex items-center">
+            <div className="p-2 bg-green-100 rounded-lg">
+              <i className="ri-check-circle-line text-green-600 text-xl"></i>
+            </div>
+            <div className="ml-3">
+              <p className="text-sm font-medium text-gray-600">Concluídas</p>
+              <p className="text-2xl font-bold text-gray-900">{stats.completed}</p>
+            </div>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-lg border border-gray-200">
+          <div className="flex items-center">
+            <div className="p-2 bg-gray-100 rounded-lg">
+              <i className="ri-file-list-line text-gray-600 text-xl"></i>
+            </div>
+            <div className="ml-3">
+              <p className="text-sm font-medium text-gray-600">Total</p>
+              <p className="text-2xl font-bold text-gray-900">{stats.total}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Content */}
+      {viewMode === 'kanban' ? (
+        <KanbanBoard
+          requests={filteredRequests}
+          onRequestClick={handleRequestClick}
+          onStatusUpdate={handleStatusUpdate}
+        />
+      ) : (
+        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Solicitação
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Cliente
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Status
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Prioridade
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Valor
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Data
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Ações
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {filteredRequests.map((request) => (
+                  <tr key={request.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div>
+                        <div className="text-sm font-medium text-gray-900">{request.title}</div>
+                        <div className="text-sm text-gray-500 truncate max-w-xs">
+                          {request.description}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div>
+                        <div className="text-sm font-medium text-gray-900">
+                          {request.profiles?.full_name || 'N/A'}
+                        </div>
+                        <div className="text-sm text-gray-500">
+                          {request.profiles?.company || request.profiles?.email}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full border ${getStatusColor(request.status)}`}>
+                        {getStatusLabel(request.status)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityColor(request.priority || 'medium')}`}>
+                        {getPriorityLabel(request.priority || 'medium')}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {request.target_price_usd ? `$${request.target_price_usd.toLocaleString()}` : 'N/A'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      {new Date(request.created_at).toLocaleDateString('pt-BR')}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                      <button
+                        onClick={() => handleRequestClick(request)}
+                        className="text-blue-600 hover:text-blue-900 mr-3 cursor-pointer"
+                      >
+                        Ver Detalhes
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
+
+      {/* Empty State */}
+      {filteredRequests.length === 0 && !loading && (
+        <div className="text-center py-12">
+          <i className="ri-file-list-line text-4xl text-gray-400 mb-4"></i>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">Nenhuma solicitação encontrada</h3>
+          <p className="text-gray-600">
+            {filters.search || filters.status || filters.priority
+              ? 'Tente ajustar os filtros para ver mais resultados'
+              : 'As solicitações de sourcing aparecerão aqui quando os clientes criarem novas solicitações'
+            }
+          </p>
+        </div>
+      )}
+
+      {/* Request Modal */}
+      <RequestModal
+        isOpen={isModalOpen}
+        onClose={handleCloseModal}
+        request={selectedRequest}
+        onStatusUpdate={handleStatusUpdate}
+      />
     </div>
   );
 }

@@ -1,311 +1,190 @@
+
 'use client';
 
-import { useState, useEffect } from 'react';
-import Card from '../../components/ui/Card';
-import Button from '../../components/ui/Button';
-
-interface TrackingInfo {
-  id: string;
-  vessel: string;
-  voyage: string;
-  container: string;
-  status: 'em_transito' | 'no_porto' | 'desembarcado' | 'liberado' | 'entregue';
-  origin: string;
-  destination: string;
-  etd: string;
-  eta: string;
-  currentLocation: string;
-  progress: number;
-  events: TrackingEvent[];
-}
-
-interface TrackingEvent {
-  id: string;
-  date: string;
-  time: string;
-  location: string;
-  event: string;
-  description: string;
-  status: 'completed' | 'current' | 'pending';
-}
+import { useState } from 'react';
+import { fetchTracking, TrackingResponse } from '@/lib/logistics';
+import { getLogisticsProvider } from '@/lib/logistics-config';
 
 export default function CargoTracking() {
-  const [trackingNumber, setTrackingNumber] = useState('');
-  const [trackingType, setTrackingType] = useState('container');
-  const [trackingInfo, setTrackingInfo] = useState<TrackingInfo | null>(null);
+  const [trackingCode, setTrackingCode] = useState('');
+  const [trackingType, setTrackingType] = useState<'container' | 'bl'>('container');
+  const [shippingLine, setShippingLine] = useState('');
+  const [trackingData, setTrackingData] = useState<TrackingResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const trackCargo = async () => {
-    if (!trackingNumber.trim()) {
-      setError('Digite um número de rastreamento válido');
+  const currentProvider = getLogisticsProvider();
+
+  const handleTrack = async () => {
+    if (!trackingCode.trim()) {
+      setError('Por favor, insira um código de rastreamento');
       return;
     }
 
     setLoading(true);
     setError('');
-    
+    setTrackingData(null);
+
     try {
-      // Simulação de integração com API de rastreamento
-      // Em produção, integrar com ShipsGo API ou similar
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      // Dados simulados baseados em padrões reais
-      const mockTrackingInfo: TrackingInfo = {
-        id: trackingNumber,
-        vessel: 'MSC GENEVA',
-        voyage: 'MS2401E',
-        container: trackingType === 'container' ? trackingNumber : 'TCLU1234567',
-        status: 'em_transito',
-        origin: 'Shanghai, China',
-        destination: 'Santos, Brasil',
-        etd: '2024-01-15T10:00:00Z',
-        eta: '2024-02-25T14:00:00Z',
-        currentLocation: 'Oceano Pacífico - 145°W 12°N',
-        progress: 65,
-        events: [
-          {
-            id: 'evt-001',
-            date: '2024-01-15',
-            time: '10:00',
-            location: 'Shanghai, China',
-            event: 'Embarque',
-            description: 'Container embarcado no navio MSC GENEVA',
-            status: 'completed'
-          },
-          {
-            id: 'evt-002',
-            date: '2024-01-16',
-            time: '08:30',
-            location: 'Shanghai Port',
-            event: 'Partida do Porto',
-            description: 'Navio deixou o porto de Shanghai',
-            status: 'completed'
-          },
-          {
-            id: 'evt-003',
-            date: '2024-01-20',
-            time: '15:45',
-            location: 'Ningbo, China',
-            event: 'Escala Técnica',
-            description: 'Parada técnica no porto de Ningbo',
-            status: 'completed'
-          },
-          {
-            id: 'evt-004',
-            date: '2024-01-22',
-            time: '11:20',
-            location: 'Oceano Pacífico',
-            event: 'Em Trânsito Marítimo',
-            description: 'Navegando pelo Oceano Pacífico com destino ao Brasil',
-            status: 'current'
-          },
-          {
-            id: 'evt-005',
-            date: '2024-02-24',
-            time: '--:--',
-            location: 'Canal do Panamá',
-            event: 'Passagem Canal',
-            description: 'Passagem prevista pelo Canal do Panamá',
-            status: 'pending'
-          },
-          {
-            id: 'evt-006',
-            date: '2024-02-25',
-            time: '--:--',
-            location: 'Porto de Santos',
-            event: 'Chegada Prevista',
-            description: 'Chegada prevista no Porto de Santos',
-            status: 'pending'
-          }
-        ]
-      };
-      
-      setTrackingInfo(mockTrackingInfo);
-    } catch (error) {
-      setError('Erro ao rastrear a carga. Tente novamente.');
-      console.error('Erro no rastreamento:', error);
+      const data = await fetchTracking({
+        code: trackingCode.trim(),
+        by: trackingType,
+        shippingLine: shippingLine.trim() || undefined
+      });
+      setTrackingData(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao rastrear');
     } finally {
       setLoading(false);
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'em_transito': return 'bg-blue-100 text-blue-800';
-      case 'no_porto': return 'bg-yellow-100 text-yellow-800';
-      case 'desembarcado': return 'bg-orange-100 text-orange-800';
-      case 'liberado': return 'bg-purple-100 text-purple-800';
-      case 'entregue': return 'bg-green-100 text-green-800';
-      default: return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'em_transito': return 'Em Trânsito';
-      case 'no_porto': return 'No Porto';
-      case 'desembarcado': return 'Desembarcado';
-      case 'liberado': return 'Liberado';
-      case 'entregue': return 'Entregue';
-      default: return status;
-    }
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
-
-  const calculateDaysInTransit = () => {
-    if (!trackingInfo) return 0;
-    const etd = new Date(trackingInfo.etd);
-    const now = new Date();
-    return Math.floor((now.getTime() - etd.getTime()) / (1000 * 60 * 60 * 24));
-  };
-
   return (
-    <Card title="Rastreamento de Cargas" className="h-full">
-      <div className="space-y-6">
-        {/* Buscar Carga */}
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Tipo de Rastreamento
-              </label>
-              <select
-                value={trackingType}
-                onChange={(e) => setTrackingType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 pr-8"
-              >
-                <option value="container">Número do Container</option>
-                <option value="bl">Bill of Lading (BL)</option>
-                <option value="booking">Número de Booking</option>
-                <option value="vessel">Nome do Navio</option>
-              </select>
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Número de Rastreamento
-              </label>
-              <div className="flex space-x-2">
-                <input
-                  type="text"
-                  value={trackingNumber}
-                  onChange={(e) => setTrackingNumber(e.target.value)}
-                  placeholder={
-                    trackingType === 'container' ? 'Ex: TCLU1234567' :
-                    trackingType === 'bl' ? 'Ex: MSCUSHA240115001' :
-                    trackingType === 'booking' ? 'Ex: SHA240115MSC001' :
-                    'Ex: MSC GENEVA'
-                  }
-                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  onKeyPress={(e) => e.key === 'Enter' && trackCargo()}
-                />
-                <Button
-                  onClick={trackCargo}
-                  loading={loading}
-                  disabled={!trackingNumber.trim()}
-                  size="sm"
-                >
-                  <i className="ri-search-line mr-1"></i>
-                  Rastrear
-                </Button>
-              </div>
-            </div>
-            
-            {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
-                <i className="ri-error-warning-line mr-2"></i>
-                {error}
-              </div>
-            )}
-          </div>
+    <div className="bg-white rounded-lg shadow-sm border p-6">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900">
+            Rastreamento de Cargas
+          </h2>
+          <p className="text-sm text-gray-600 mt-1">
+            Acompanhe seus containers em tempo real
+          </p>
         </div>
 
-        {/* Resultados Simplificados */}
-        {trackingInfo ? (
-          <div className="space-y-4">
-            <div className="bg-blue-50 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="font-semibold text-blue-900">Status da Carga</h4>
-                <span className={`inline-flex px-2 py-1 text-xs rounded-full ${getStatusColor(trackingInfo.status)}`}>
-                  {getStatusLabel(trackingInfo.status)}
+        {/* Provider indicator */}
+        <div className="flex items-center space-x-2">
+          <div className={`w-2 h-2 rounded-full ${
+            currentProvider === 'shipsgo' ? 'bg-green-500' : 'bg-yellow-500'
+          }`}></div>
+          <span className="text-xs text-gray-500">
+            {currentProvider === 'shipsgo' ? 'Live' : 'Mock'}
+          </span>
+        </div>
+      </div>
+
+      {/* Formulário */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Código
+          </label>
+          <input
+            type="text"
+            value={trackingCode}
+            onChange={(e) => setTrackingCode(e.target.value)}
+            placeholder="Ex: MSKU1234567"
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Tipo
+          </label>
+          <select
+            value={trackingType}
+            onChange={(e) => setTrackingType(e.target.value as 'container' | 'bl')}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+          >
+            <option value="container">Container</option>
+            <option value="bl">Bill of Lading</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Companhia (Opcional)
+          </label>
+          <input
+            type="text"
+            value={shippingLine}
+            onChange={(e) => setShippingLine(e.target.value)}
+            placeholder="Ex: MSC"
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+          />
+        </div>
+
+        <div className="flex items-end">
+          <button
+            onClick={handleTrack}
+            disabled={loading}
+            className="w-full bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm whitespace-nowrap"
+          >
+            {loading ? 'Rastreando...' : 'Rastrear'}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-md text-sm mb-4">
+          {error}
+        </div>
+      )}
+
+      {/* Resultados */}
+      {trackingData && (
+        <div className="space-y-4">
+          {/* Status Resumido */}
+          <div className="bg-gray-50 rounded-lg p-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+              <div>
+                <span className="text-gray-600">Código:</span>
+                <span className="ml-2 font-medium">{trackingData.code || 'N/A'}</span>
+              </div>
+              <div>
+                <span className="text-gray-600">Status:</span>
+                <span className="ml-2 font-medium">{trackingData.status || 'N/A'}</span>
+              </div>
+              <div>
+                <span className="text-gray-600">Atualização:</span>
+                <span className="ml-2 font-medium">
+                  {trackingData.last_update
+                    ? new Date(trackingData.last_update).toLocaleDateString('pt-BR')
+                    : 'N/A'}
                 </span>
               </div>
-              
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <p className="text-blue-700 font-medium">Container:</p>
-                  <p className="font-mono text-blue-900">{trackingInfo.container}</p>
-                </div>
-                <div>
-                  <p className="text-blue-700 font-medium">Navio:</p>
-                  <p className="text-blue-900">{trackingInfo.vessel}</p>
-                </div>
-                <div>
-                  <p className="text-blue-700 font-medium">Origem:</p>
-                  <p className="text-blue-900">{trackingInfo.origin}</p>
-                </div>
-                <div>
-                  <p className="text-blue-700 font-medium">Destino:</p>
-                  <p className="text-blue-900">{trackingInfo.destination}</p>
-                </div>
-              </div>
-
-              {/* Barra de Progresso */}
-              <div className="mt-4">
-                <div className="flex justify-between text-xs text-blue-700 mb-2">
-                  <span>Progresso da Viagem</span>
-                  <span>{trackingInfo.progress}%</span>
-                </div>
-                <div className="w-full bg-blue-200 rounded-full h-2">
-                  <div 
-                    className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                    style={{ width: `${trackingInfo.progress}%` }}
-                  ></div>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <Button variant="outline" size="sm" className="w-full">
-                <i className="ri-notification-line mr-1"></i>
-                Alertas
-              </Button>
-              <Button variant="outline" size="sm" className="w-full">
-                <i className="ri-download-line mr-1"></i>
-                Relatório
-              </Button>
             </div>
           </div>
-        ) : !loading && (
-          <div className="text-center py-8">
-            <i className="ri-ship-line text-4xl text-gray-300 mb-3"></i>
-            <h4 className="font-medium text-gray-900 mb-2">Rastreamento de Cargas</h4>
-            <p className="text-sm text-gray-600 mb-4">
-              Digite o número para rastrear sua carga
-            </p>
-            <div className="grid grid-cols-2 gap-3 text-xs text-gray-500">
-              <div className="text-center">
-                <i className="ri-container-line text-lg mb-1"></i>
-                <p>Container</p>
+
+          {/* Timeline Compacta */}
+          {trackingData.history && trackingData.history.length > 0 && (
+            <div>
+              <h4 className="font-medium text-gray-900 mb-2">Últimos Eventos</h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {trackingData.history.slice(0, 5).map((event, index) => (
+                  <div key={index} className="flex items-start space-x-3 text-sm">
+                    <div className="flex-shrink-0 w-2 h-2 bg-blue-600 rounded-full mt-2"></div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-gray-900 truncate">{event.message}</p>
+                      <div className="flex items-center space-x-2 text-xs text-gray-500">
+                        <span>{new Date(event.date).toLocaleDateString('pt-BR')}</span>
+                        {event.location && (
+                          <>
+                            <span>•</span>
+                            <span className="truncate">{event.location}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="text-center">
-                <i className="ri-file-text-line text-lg mb-1"></i>
-                <p>Bill of Lading</p>
-              </div>
+
+              {trackingData.history.length > 5 && (
+                <p className="text-xs text-gray-500 mt-2">
+                  +{trackingData.history.length - 5} eventos anteriores
+                </p>
+              )}
             </div>
-          </div>
-        )}
-      </div>
-    </Card>
+          )}
+
+          {trackingData.remainingCredit && (
+            <div className="text-xs text-blue-600 bg-blue-50 px-3 py-2 rounded">
+              Créditos restantes: {trackingData.remainingCredit}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

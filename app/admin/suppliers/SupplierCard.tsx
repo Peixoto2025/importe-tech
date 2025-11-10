@@ -44,12 +44,52 @@ interface Supplier {
 }
 
 interface SupplierCardProps {
-  supplier: Supplier;
-  onEdit: (supplier: Supplier) => void;
+  supplier: {
+    id: string;
+    name: string;
+    company: string;
+    website: string;
+    email: string;
+    phone: string;
+    country: string;
+    city: string;
+    category: string;
+    rating: number;
+    userRating: number;
+    marketplaceLinks: {
+      alibaba?: string;
+      aliexpress?: string;
+      amazon?: string;
+      mercadolivre?: string;
+      shopee?: string;
+    };
+    catalogs: {
+      id: string;
+      name: string;
+      products: number;
+      lastUpdate: string;
+    }[];
+    status: 'active' | 'inactive' | 'verified';
+    totalProducts: number;
+    lastContact: string;
+    createdAt: string;
+    notes: string;
+    contacts: {
+      id: string;
+      name: string;
+      role: string;
+      email: string;
+      phone: string;
+      whatsapp?: string;
+    }[];
+  };
+  onEdit: (supplier: any) => void;
   onDelete: (id: string) => void;
-  onManageCatalog: (supplierId: string) => void;
+  onManageCatalog: (id: string) => void;
+  onViewProducts?: (id: string) => void;
+  onView?: (supplier: any) => void;
   onRatingChange: (id: string, rating: number) => void;
-  onExtractData: (supplierId: string) => void;
+  onExtractData: (id: string) => void;
 }
 
 export default function SupplierCard({
@@ -57,11 +97,14 @@ export default function SupplierCard({
   onEdit,
   onDelete,
   onManageCatalog,
+  onViewProducts,
+  onView,
   onRatingChange,
   onExtractData
 }: SupplierCardProps) {
   const [showDetails, setShowDetails] = useState(false);
   const [isUpdatingRating, setIsUpdatingRating] = useState(false);
+  const [showProducts, setShowProducts] = useState(false);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -232,13 +275,35 @@ export default function SupplierCard({
 
         {/* Action Buttons */}
         <div className="flex gap-2 mb-4">
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onView?.(supplier)}
+              className="flex-1"
+            >
+              <i className="ri-eye-line mr-1"></i>
+              Visualizar
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => onEdit(supplier)}
+              className="flex-1"
+            >
+              <i className="ri-edit-line mr-1"></i>
+              Editar
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex gap-2 mb-4">
           <Button
             size="sm"
-            onClick={() => onEdit(supplier)}
+            onClick={() => onViewProducts?.(supplier.id)}
             className="flex-1"
           >
-            <i className="ri-edit-line mr-1"></i>
-            Editar
+            <i className="ri-eye-line mr-1"></i>
+            Ver Produtos
           </Button>
           <Button
             size="sm"
@@ -247,7 +312,7 @@ export default function SupplierCard({
             className="flex-1"
           >
             <i className="ri-folder-line mr-1"></i>
-            Catálogo
+            Catálogos
           </Button>
         </div>
 
@@ -362,6 +427,91 @@ export default function SupplierCard({
                 <i className="ri-delete-bin-line mr-1"></i>
                 Excluir Fornecedor
               </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Produtos extraídos */}
+        {supplier.products && supplier.products.length > 0 && (
+          <div className="mt-4 border-t pt-4">
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="text-sm font-medium text-gray-700 flex items-center">
+                <i className="ri-shopping-bag-line mr-2"></i>
+                Produtos ({supplier.products.length})
+              </h4>
+              <button
+                onClick={() => setShowProducts(!showProducts)}
+                className="text-blue-600 hover:text-blue-800 text-sm font-medium"
+              >
+                {showProducts ? 'Ocultar' : 'Ver produtos'}
+              </button>
+            </div>
+
+            {showProducts && (
+              <div className="space-y-3 max-h-60 overflow-y-auto">
+                {supplier.products.slice(0, 10).map((product: any, index: number) => (
+                  <div key={index} className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                    {product.image && (
+                      <img 
+                        src={product.image} 
+                        alt={product.name}
+                        className="w-12 h-12 object-cover rounded"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-gray-900 truncate">
+                        {product.name || `Produto ${index + 1}`}
+                      </p>
+                      <div className="flex items-center space-x-4 text-xs text-gray-600">
+                        {product.price && (
+                          <span className="font-medium text-green-600">
+                            {product.price}
+                          </span>
+                        )}
+                        {product.moq && (
+                          <span>MOQ: {product.moq}</span>
+                        )}
+                      </div>
+                    </div>
+                    {product.url && (
+                      <a
+                        href={product.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 hover:text-blue-800"
+                        title="Ver produto original"
+                      >
+                        <i className="ri-external-link-line"></i>
+                      </a>
+                    )}
+                  </div>
+                ))}
+                
+                {supplier.products.length > 10 && (
+                  <div className="text-center py-2">
+                    <span className="text-sm text-gray-500">
+                      +{supplier.products.length - 10} produtos adicionais
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Informações de extração */}
+        {supplier.extraction_type && (
+          <div className="mt-4 pt-4 border-t">
+            <div className="flex items-center justify-between text-xs text-gray-500">
+              <span>
+                Extração: {supplier.extraction_type === 'completo' ? 'Completa' : 
+                          supplier.extraction_type === 'catalogo' ? 'Catálogo' : 'Dados'}
+              </span>
+              {supplier.extracted_at && (
+                <span>
+                  {new Date(supplier.extracted_at).toLocaleDateString('pt-BR')}
+                </span>
+              )}
             </div>
           </div>
         )}

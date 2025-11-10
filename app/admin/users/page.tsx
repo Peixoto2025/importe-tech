@@ -1,139 +1,16 @@
-
 'use client';
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-
-// Mock data para usuários
-const mockUsers = [
-  {
-    id: '1',
-    full_name: 'Carlos Silva',
-    email: 'carlos@importpro.com',
-    role: 'owner_admin' as const,
-    status: 'active' as const,
-    department: 'Administração',
-    phone: '(11) 99999-9999',
-    hired_at: '2023-01-15',
-    last_login_at: '2024-01-16T08:30:00Z',
-    avatar_url: 'https://readdy.ai/api/search-image?query=professional%20business%20man%20portrait&width=40&height=40&seq=user1&orientation=squarish',
-    assigned_clients: 0, // Administrador vê todos
-    completed_requests: 0,
-    settings: {
-      notifications: true,
-      email_alerts: true,
-      theme: 'light'
-    }
-  },
-  {
-    id: '2',
-    full_name: 'Ana Costa',
-    email: 'ana.costa@importpro.com',
-    role: 'manager' as const,
-    status: 'active' as const,
-    department: 'Sourcing',
-    phone: '(11) 88888-8888',
-    hired_at: '2023-03-20',
-    last_login_at: '2024-01-16T09:15:00Z',
-    avatar_url: 'https://readdy.ai/api/search-image?query=professional%20business%20woman%20portrait&width=40&height=40&seq=user2&orientation=squarish',
-    assigned_clients: 25,
-    completed_requests: 42,
-    settings: {
-      notifications: true,
-      email_alerts: true,
-      theme: 'light'
-    }
-  },
-  {
-    id: '3',
-    full_name: 'Pedro Silva',
-    email: 'pedro.silva@importpro.com',
-    role: 'analyst' as const,
-    status: 'active' as const,
-    department: 'Sourcing',
-    phone: '(11) 77777-7777',
-    hired_at: '2023-06-10',
-    last_login_at: '2024-01-16T07:45:00Z',
-    avatar_url: 'https://readdy.ai/api/search-image?query=young%20professional%20man%20portrait&width=40&height=40&seq=user3&orientation=squarish',
-    assigned_clients: 18,
-    completed_requests: 28,
-    settings: {
-      notifications: true,
-      email_alerts: false,
-      theme: 'dark'
-    }
-  },
-  {
-    id: '4',
-    full_name: 'Mariana Lima',
-    email: 'mariana.lima@importpro.com',
-    role: 'analyst' as const,
-    status: 'active' as const,
-    department: 'Sourcing',
-    phone: '(11) 66666-6666',
-    hired_at: '2023-08-05',
-    last_login_at: '2024-01-15T18:20:00Z',
-    avatar_url: 'https://readdy.ai/api/search-image?query=professional%20woman%20analyst%20portrait&width=40&height=40&seq=user4&orientation=squarish',
-    assigned_clients: 22,
-    completed_requests: 35,
-    settings: {
-      notifications: true,
-      email_alerts: true,
-      theme: 'light'
-    }
-  },
-  {
-    id: '5',
-    full_name: 'Roberto Santos',
-    email: 'roberto.santos@importpro.com',
-    role: 'viewer' as const,
-    status: 'pending' as const,
-    department: 'Comercial',
-    phone: '(11) 55555-5555',
-    hired_at: '2024-01-10',
-    last_login_at: null,
-    avatar_url: 'https://readdy.ai/api/search-image?query=business%20man%20professional%20portrait&width=40&height=40&seq=user5&orientation=squarish',
-    assigned_clients: 0,
-    completed_requests: 0,
-    settings: {
-      notifications: false,
-      email_alerts: false,
-      theme: 'light'
-    }
-  },
-  {
-    id: '6',
-    full_name: 'Fernanda Oliveira',
-    email: 'fernanda.oliveira@importpro.com',
-    role: 'analyst' as const,
-    status: 'inactive' as const,
-    department: 'Sourcing',
-    phone: '(11) 44444-4444',
-    hired_at: '2023-02-15',
-    last_login_at: '2023-12-20T16:30:00Z',
-    avatar_url: 'https://readdy.ai/api/search-image?query=professional%20woman%20business%20portrait&width=40&height=40&seq=user6&orientation=squarish',
-    assigned_clients: 12,
-    completed_requests: 18,
-    settings: {
-      notifications: false,
-      email_alerts: false,
-      theme: 'light'
-    }
-  }
-];
+import { supabase } from '@/lib/supabase-client';
 
 const roleConfig = {
-  owner_admin: { label: 'Owner Admin', color: 'bg-purple-100 text-purple-800', permissions: 'Acesso total' },
+  super_admin: { label: 'Super Admin', color: 'bg-red-100 text-red-800', permissions: 'Acesso total do sistema' },
+  admin: { label: 'Admin', color: 'bg-purple-100 text-purple-800', permissions: 'Acesso administrativo' },
   manager: { label: 'Manager', color: 'bg-blue-100 text-blue-800', permissions: 'Gestão de equipe' },
   analyst: { label: 'Analista', color: 'bg-green-100 text-green-800', permissions: 'Clientes atribuídos' },
+  client: { label: 'Cliente', color: 'bg-cyan-100 text-cyan-800', permissions: 'Acesso de cliente' },
   viewer: { label: 'Visualizador', color: 'bg-gray-100 text-gray-800', permissions: 'Somente leitura' }
-};
-
-const statusConfig = {
-  active: { label: 'Ativo', color: 'bg-green-100 text-green-800' },
-  inactive: { label: 'Inativo', color: 'bg-red-100 text-red-800' },
-  pending: { label: 'Pendente', color: 'bg-yellow-100 text-yellow-800' },
-  suspended: { label: 'Suspenso', color: 'bg-gray-100 text-gray-800' }
 };
 
 const UserCard = ({ user, onEdit, onComment, onCall, onSettings }: { 
@@ -156,78 +33,50 @@ const UserCard = ({ user, onEdit, onComment, onCall, onSettings }: {
     return date.toLocaleDateString('pt-BR');
   };
 
+  const roleInfo = roleConfig[user.role] || roleConfig.viewer;
+
   return (
     <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center space-x-4">
-          <img
-            src={user.avatar_url}
-            alt={user.full_name}
-            className="w-12 h-12 rounded-full object-cover"
-          />
+          <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold">
+            {(user.full_name || user.email || 'U').charAt(0).toUpperCase()}
+          </div>
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">{user.full_name}</h3>
-            <p className="text-sm text-gray-600">{user.email}</p>
-            <p className="text-xs text-gray-500">{user.department}</p>
+            <h3 className="text-lg font-semibold text-gray-900">{user.full_name || 'Nome não informado'}</h3>
+            <p className="text-sm text-gray-600">{user.email || 'Email não informado'}</p>
+            <p className="text-xs text-gray-500">ID: {user.id.slice(0, 8)}...</p>
           </div>
         </div>
         
         <div className="flex flex-col items-end space-y-2">
-          <span className={`px-2 py-1 text-xs font-medium rounded-full ${roleConfig[user.role].color}`}>
-            {roleConfig[user.role].label}
+          <span className={`px-2 py-1 text-xs font-medium rounded-full ${roleInfo.color}`}>
+            {roleInfo.label}
           </span>
-          <span className={`px-2 py-1 text-xs font-medium rounded-full ${statusConfig[user.status].color}`}>
-            {statusConfig[user.status].label}
+          <span className="px-2 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800">
+            Ativo
           </span>
-        </div>
-      </div>
-
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-4 mb-4">
-        <div className="text-center p-3 bg-gray-50 rounded-lg">
-          <p className="text-2xl font-bold text-gray-900">{user.assigned_clients}</p>
-          <p className="text-xs text-gray-500">Clientes Atribuídos</p>
-        </div>
-        <div className="text-center p-3 bg-blue-50 rounded-lg">
-          <p className="text-2xl font-bold text-blue-600">{user.completed_requests}</p>
-          <p className="text-xs text-gray-500">Solicitações Concluídas</p>
         </div>
       </div>
 
       {/* Details */}
       <div className="space-y-3 mb-4">
         <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Telefone:</span>
-          <span className="text-gray-900">{user.phone}</span>
+          <span className="text-gray-500">Role:</span>
+          <span className="text-gray-900">{user.role}</span>
         </div>
         <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Contratado em:</span>
-          <span className="text-gray-900">{new Date(user.hired_at).toLocaleDateString('pt-BR')}</span>
+          <span className="text-gray-500">Cadastrado em:</span>
+          <span className="text-gray-900">{new Date(user.created_at).toLocaleDateString('pt-BR')}</span>
         </div>
         <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Último acesso:</span>
-          <span className="text-gray-900">{formatLastLogin(user.last_login_at)}</span>
+          <span className="text-gray-500">Última atualização:</span>
+          <span className="text-gray-900">{new Date(user.updated_at).toLocaleDateString('pt-BR')}</span>
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-gray-500">Permissões:</span>
-          <span className="text-gray-900">{roleConfig[user.role].permissions}</span>
-        </div>
-      </div>
-
-      {/* Settings Status */}
-      <div className="flex items-center space-x-4 mb-4 text-xs">
-        <div className={`flex items-center ${user.settings.notifications ? 'text-green-600' : 'text-gray-400'}`}>
-          <i className={`ri-notification-${user.settings.notifications ? 'fill' : 'line'} mr-1`}></i>
-          Notificações
-        </div>
-        <div className={`flex items-center ${user.settings.email_alerts ? 'text-blue-600' : 'text-gray-400'}`}>
-          <i className={`ri-mail-${user.settings.email_alerts ? 'fill' : 'line'} mr-1`}></i>
-          Email
-        </div>
-        <div className={`flex items-center ${user.settings.theme === 'dark' ? 'text-purple-600' : 'text-gray-400'}`}>
-          <i className={`ri-${user.settings.theme === 'dark' ? 'moon' : 'sun'}-line mr-1`}></i>
-          Tema
+          <span className="text-gray-900 text-xs">{roleInfo.permissions}</span>
         </div>
       </div>
 
@@ -259,7 +108,7 @@ const UserCard = ({ user, onEdit, onComment, onCall, onSettings }: {
           <button 
             onClick={() => onCall(user)}
             className="p-1.5 text-gray-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors cursor-pointer"
-            title="Ligar"
+            title="Contato"
           >
             <i className="ri-phone-line text-sm"></i>
           </button>
@@ -281,28 +130,42 @@ const EditUserModal = ({ user, isOpen, onClose, onSave }: any) => {
   const [formData, setFormData] = useState({
     full_name: user?.full_name || '',
     email: user?.email || '',
-    role: user?.role || 'viewer',
-    status: user?.status || 'active',
-    department: user?.department || '',
-    phone: user?.phone || ''
+    role: user?.role || 'client'
   });
 
   useEffect(() => {
     if (user) {
       setFormData({
-        full_name: user.full_name,
-        email: user.email,
-        role: user.role,
-        status: user.status,
-        department: user.department,
-        phone: user.phone
+        full_name: user.full_name || '',
+        email: user.email || '',
+        role: user.role || 'client'
       });
     }
   }, [user]);
 
-  const handleSave = () => {
-    onSave({ ...user, ...formData });
-    onClose();
+  const handleSave = async () => {
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          full_name: formData.full_name,
+          email: formData.email,
+          role: formData.role,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', user.id);
+
+      if (error) {
+        alert('Erro ao salvar: ' + error.message);
+        return;
+      }
+
+      onSave({ ...user, ...formData });
+      onClose();
+      alert('Usuário atualizado com sucesso!');
+    } catch (err) {
+      alert('Erro inesperado ao salvar');
+    }
   };
 
   if (!isOpen) return null;
@@ -345,45 +208,13 @@ const EditUserModal = ({ user, isOpen, onClose, onSave }: any) => {
               onChange={(e) => setFormData({ ...formData, role: e.target.value })}
               className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 pr-8"
             >
+              <option value="client">Cliente</option>
               <option value="viewer">Visualizador</option>
               <option value="analyst">Analista</option>
               <option value="manager">Manager</option>
-              <option value="owner_admin">Owner Admin</option>
+              <option value="admin">Admin</option>
+              <option value="super_admin">Super Admin</option>
             </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Status</label>
-            <select
-              value={formData.status}
-              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 pr-8"
-            >
-              <option value="active">Ativo</option>
-              <option value="pending">Pendente</option>
-              <option value="inactive">Inativo</option>
-              <option value="suspended">Suspenso</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Departamento</label>
-            <input
-              type="text"
-              value={formData.department}
-              onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Telefone</label>
-            <input
-              type="text"
-              value={formData.phone}
-              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
           </div>
         </div>
 
@@ -412,16 +243,9 @@ const CommentsModal = ({ user, isOpen, onClose }: any) => {
     {
       id: 1,
       author: 'Admin',
-      text: 'Usuário muito proativo nas solicitações de sourcing.',
-      date: '2024-01-15T10:30:00Z',
-      type: 'positive'
-    },
-    {
-      id: 2,
-      author: 'Manager',
-      text: 'Precisa melhorar a documentação dos processos.',
-      date: '2024-01-10T14:20:00Z',
-      type: 'improvement'
+      text: `Usuário ${user?.full_name || 'sem nome'} cadastrado no sistema.`,
+      date: user?.created_at || new Date().toISOString(),
+      type: 'info'
     }
   ]);
   const [newComment, setNewComment] = useState('');
@@ -448,7 +272,7 @@ const CommentsModal = ({ user, isOpen, onClose }: any) => {
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
       <div className="bg-white rounded-xl p-6 w-full max-w-lg mx-4 max-h-[80vh] overflow-hidden flex flex-col">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-gray-900">Comentários - {user?.full_name}</h2>
+          <h2 className="text-xl font-bold text-gray-900">Comentários - {user?.full_name || 'Usuário'}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
             <i className="ri-close-line text-xl"></i>
           </button>
@@ -494,63 +318,56 @@ const CommentsModal = ({ user, isOpen, onClose }: any) => {
 };
 
 export default function UsersPage() {
-  const [users, setUsers] = useState(mockUsers);
+  const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [commentsModalOpen, setCommentsModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [isExporting, setIsExporting] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    // Simular carregamento
-    setTimeout(() => setLoading(false), 1000);
+    fetchUsers();
   }, []);
 
+  const fetchUsers = async () => {
+    try {
+      setLoading(true);
+      setError('');
+      
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Erro ao buscar usuários:', error);
+        setError('Erro ao carregar usuários: ' + error.message);
+        return;
+      }
+
+      console.log('Usuários encontrados:', data);
+      setUsers(data || []);
+    } catch (err) {
+      console.error('Erro na busca:', err);
+      setError('Erro inesperado ao carregar usuários');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const filteredUsers = users.filter(user => {
+    const searchLower = searchTerm.toLowerCase();
     const matchesSearch = 
-      user.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.department.toLowerCase().includes(searchTerm.toLowerCase());
+      (user.full_name && user.full_name.toLowerCase().includes(searchLower)) ||
+      (user.email && user.email.toLowerCase().includes(searchLower)) ||
+      user.id.toLowerCase().includes(searchLower);
     
     const matchesRole = roleFilter === 'all' || user.role === roleFilter;
-    const matchesStatus = statusFilter === 'all' || user.status === statusFilter;
     
-    return matchesSearch && matchesRole && matchesStatus;
+    return matchesSearch && matchesRole;
   });
-
-  const handleExportList = async () => {
-    setIsExporting(true);
-    
-    // Simular processo de exportação
-    setTimeout(() => {
-      // Criar arquivo CSV
-      const headers = ['Nome', 'Email', 'Função', 'Status', 'Departamento', 'Telefone', 'Contratado em'];
-      const csvContent = [
-        headers.join(','),
-        ...filteredUsers.map(user => [
-          user.full_name,
-          user.email,
-          roleConfig[user.role].label,
-          statusConfig[user.status].label,
-          user.department,
-          user.phone,
-          new Date(user.hired_at).toLocaleDateString('pt-BR')
-        ].join(','))
-      ].join('\n');
-
-      // Download do arquivo
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = `usuarios_${new Date().toISOString().split('T')[0]}.csv`;
-      link.click();
-      
-      setIsExporting(false);
-    }, 2000);
-  };
 
   const handleEditUser = (user: any) => {
     setSelectedUser(user);
@@ -567,14 +384,54 @@ export default function UsersPage() {
   };
 
   const handleCallUser = (user: any) => {
-    // Simular chamada
-    alert(`Iniciando chamada para ${user.full_name} (${user.phone})`);
+    alert(`Contato: ${user.full_name || 'Usuário'}\nEmail: ${user.email || 'Não informado'}`);
   };
 
   const handleUserSettings = (user: any) => {
-    // Simular configurações
-    alert(`Configurações para ${user.full_name}`);
+    alert(`Configurações para ${user.full_name || 'Usuário'}`);
   };
+
+  if (loading) {
+    return (
+      <div className="p-6">
+        <div className="animate-pulse">
+          <div className="h-8 bg-gray-200 rounded w-1/4 mb-6"></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[1, 2, 3, 4, 5, 6].map(i => (
+              <div key={i} className="bg-white rounded-xl p-6 shadow-sm">
+                <div className="h-6 bg-gray-200 rounded mb-4"></div>
+                <div className="h-4 bg-gray-200 rounded mb-2"></div>
+                <div className="h-4 bg-gray-200 rounded w-3/4 mb-4"></div>
+                <div className="space-y-2">
+                  <div className="h-3 bg-gray-200 rounded"></div>
+                  <div className="h-3 bg-gray-200 rounded w-5/6"></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-6">
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+          <div className="flex items-center">
+            <i className="ri-error-warning-line text-red-600 mr-2"></i>
+            <span className="text-red-800">{error}</span>
+          </div>
+          <button 
+            onClick={fetchUsers}
+            className="mt-3 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+          >
+            Tentar Novamente
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -589,12 +446,11 @@ export default function UsersPage() {
         
         <div className="flex items-center space-x-3">
           <button 
-            onClick={handleExportList}
-            disabled={isExporting}
-            className="px-4 py-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 border border-blue-200 rounded-lg transition-colors font-medium whitespace-nowrap cursor-pointer disabled:opacity-50"
+            onClick={fetchUsers}
+            className="px-4 py-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 border border-blue-200 rounded-lg transition-colors font-medium whitespace-nowrap cursor-pointer"
           >
-            <i className={`${isExporting ? 'ri-loader-line animate-spin' : 'ri-download-line'} mr-2`}></i>
-            {isExporting ? 'Exportando...' : 'Exportar Lista'}
+            <i className="ri-refresh-line mr-2"></i>
+            Atualizar
           </button>
           <Link
             href="/admin/users/new"
@@ -626,28 +482,18 @@ export default function UsersPage() {
             className="px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 pr-8"
           >
             <option value="all">Todas as funções</option>
-            <option value="owner_admin">Owner Admin</option>
+            <option value="super_admin">Super Admin</option>
+            <option value="admin">Admin</option>
             <option value="manager">Manager</option>
             <option value="analyst">Analista</option>
+            <option value="client">Cliente</option>
             <option value="viewer">Visualizador</option>
           </select>
           
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 pr-8"
-          >
-            <option value="all">Todos os status</option>
-            <option value="active">Ativos</option>
-            <option value="pending">Pendentes</option>
-            <option value="inactive">Inativos</option>
-            <option value="suspended">Suspensos</option>
-          </select>
-          
-          <button className="px-4 py-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 border border-blue-200 rounded-lg transition-colors font-medium whitespace-nowrap cursor-pointer">
-            <i className="ri-settings-line mr-2"></i>
-            Configurações
-          </button>
+          <div className="flex items-center space-x-2">
+            <span className="text-sm text-gray-600">Total:</span>
+            <span className="font-semibold text-blue-600">{users.length}</span>
+          </div>
         </div>
       </div>
 
@@ -659,10 +505,8 @@ export default function UsersPage() {
               <i className="ri-user-check-line text-green-600"></i>
             </div>
             <div>
-              <p className="text-sm text-gray-600">Usuários Ativos</p>
-              <p className="text-xl font-bold text-gray-900">
-                {users.filter(u => u.status === 'active').length}
-              </p>
+              <p className="text-sm text-gray-600">Total Usuários</p>
+              <p className="text-xl font-bold text-gray-900">{users.length}</p>
             </div>
           </div>
         </div>
@@ -673,23 +517,9 @@ export default function UsersPage() {
               <i className="ri-user-settings-line text-blue-600"></i>
             </div>
             <div>
-              <p className="text-sm text-gray-600">Analistas</p>
+              <p className="text-sm text-gray-600">Clientes</p>
               <p className="text-xl font-bold text-gray-900">
-                {users.filter(u => u.role === 'analyst').length}
-              </p>
-            </div>
-          </div>
-        </div>
-        
-        <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-100">
-          <div className="flex items-center">
-            <div className="w-10 h-10 bg-yellow-100 rounded-lg flex items-center justify-center mr-3">
-              <i className="ri-user-add-line text-yellow-600"></i>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Pendentes</p>
-              <p className="text-xl font-bold text-gray-900">
-                {users.filter(u => u.status === 'pending').length}
+                {users.filter(u => u.role === 'client').length}
               </p>
             </div>
           </div>
@@ -703,7 +533,25 @@ export default function UsersPage() {
             <div>
               <p className="text-sm text-gray-600">Administradores</p>
               <p className="text-xl font-bold text-gray-900">
-                {users.filter(u => u.role === 'owner_admin' || u.role === 'manager').length}
+                {users.filter(u => u.role === 'admin' || u.role === 'super_admin').length}
+              </p>
+            </div>
+          </div>
+        </div>
+        
+        <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-100">
+          <div className="flex items-center">
+            <div className="w-10 h-10 bg-yellow-100 rounded-lg flex items-center justify-center mr-3">
+              <i className="ri-user-add-line text-yellow-600"></i>
+            </div>
+            <div>
+              <p className="text-sm text-gray-600">Novos (30 dias)</p>
+              <p className="text-xl font-bold text-gray-900">
+                {users.filter(u => {
+                  const thirtyDaysAgo = new Date();
+                  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                  return new Date(u.created_at) > thirtyDaysAgo;
+                }).length}
               </p>
             </div>
           </div>
@@ -725,19 +573,25 @@ export default function UsersPage() {
       </div>
 
       {/* Empty State */}
-      {filteredUsers.length === 0 && (
+      {filteredUsers.length === 0 && !loading && (
         <div className="text-center py-12">
           <i className="ri-team-line text-4xl text-gray-300 mb-4"></i>
-          <h3 className="text-lg font-medium text-gray-900 mb-2">Nenhum usuário encontrado</h3>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">
+            {users.length === 0 ? 'Nenhum usuário cadastrado' : 'Nenhum usuário encontrado'}
+          </h3>
           <p className="text-gray-600 mb-6">
-            Tente ajustar os filtros ou criar um novo usuário.
+            {users.length === 0 
+              ? 'Ainda não há usuários cadastrados no sistema.' 
+              : 'Tente ajustar os filtros de busca.'}
           </p>
-          <Link
-            href="/admin/users/new"
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium whitespace-nowrap cursor-pointer"
-          >
-            Criar Primeiro Usuário
-          </Link>
+          {users.length === 0 && (
+            <Link
+              href="/admin/users/new"
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium whitespace-nowrap cursor-pointer"
+            >
+              Criar Primeiro Usuário
+            </Link>
+          )}
         </div>
       )}
 

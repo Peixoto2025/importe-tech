@@ -1,3 +1,4 @@
+
 import SimulacaoDetalhe from './SimulacaoDetalhe'
 
 export async function generateStaticParams() {
@@ -5,6 +6,7 @@ export async function generateStaticParams() {
     { id: '1' },
     { id: '2' },
     { id: '3' },
+    { id: '1234' }
   ]
 }
 

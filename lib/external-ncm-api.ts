@@ -15,6 +15,35 @@ export interface NCMSearchResult {
   source: string;
 }
 
+// Cache simples para evitar consultas repetidas
+const ncmCache = new Map<string, NCMSearchResult>();
+
+// Classe NCMCache para compatibilidade
+export class NCMCache {
+  static async get(key: string): Promise<NCMSearchResult | null> {
+    return ncmCache.get(key) || null;
+  }
+  
+  static set(key: string, value: NCMSearchResult): void {
+    ncmCache.set(key, value);
+  }
+  
+  static clear(): void {
+    ncmCache.clear();
+  }
+}
+
+// Classe ExternalNCMAPI para compatibilidade
+export class ExternalNCMAPI {
+  static async search(query: string): Promise<NCMSearchResult> {
+    return searchExternalNCM(query);
+  }
+  
+  static async getCached(query: string): Promise<NCMSearchResult> {
+    return getCachedNCMData(query);
+  }
+}
+
 // Função para buscar dados NCM em APIs externas
 export async function searchExternalNCM(query: string): Promise<NCMSearchResult> {
   try {
@@ -63,9 +92,7 @@ export function formatNCMCode(code: string): string {
   return cleanCode;
 }
 
-// Cache simples para evitar consultas repetidas
-const ncmCache = new Map<string, NCMSearchResult>();
-
+// Função de cache e acesso aos dados NCM
 export async function getCachedNCMData(query: string): Promise<NCMSearchResult> {
   const cacheKey = query.toLowerCase().trim();
   

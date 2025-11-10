@@ -17,45 +17,58 @@ export async function fetchPTAXRate(): Promise<number> {
   }
 }
 
-// Função para buscar informações de rastreamento
-export async function trackShipment(codigo: string) {
+// Adicionar exportação getPTAX para compatibilidade
+export async function getPTAX(): Promise<number> {
+  return fetchPTAXRate();
+}
+
+// Função para buscar informações de rastreamento usando a nova API unificada
+export async function trackShipment(codigo: string, by: 'container' | 'bl' = 'container', shippingLine?: string) {
   try {
-    const response = await fetch(`/api/logistics?action=track&codigo=${encodeURIComponent(codigo)}`);
-    const data = await response.json();
+    const params = new URLSearchParams({
+      action: 'track',
+      provider: 'shipsgo',
+      code: codigo,
+      by
+    });
     
-    if (data.success) {
-      return data.data;
+    if (shippingLine) {
+      params.append('shippingLine', shippingLine);
     }
     
-    throw new Error('Erro ao rastrear envio');
+    const response = await fetch(`/api/logistics?${params}`);
+    const data = await response.json();
+    
+    if (response.ok) {
+      return data;
+    }
+    
+    throw new Error(data.error || 'Erro ao rastrear envio');
   } catch (error) {
     console.error('Erro no rastreamento:', error);
     throw error;
   }
 }
 
-// Função para buscar cotações de frete
-export async function getShippingRates(origem: string, destino: string, peso: number, modalidade?: string) {
+// Função para buscar cotações de frete usando a nova API unificada
+export async function getShippingRates(from: string, to: string, weight: number) {
   try {
     const params = new URLSearchParams({
       action: 'rates',
-      origem,
-      destino,
-      peso: peso.toString()
+      provider: 'shipsgo',
+      from,
+      to,
+      weight: weight.toString()
     });
-    
-    if (modalidade) {
-      params.append('modalidade', modalidade);
-    }
     
     const response = await fetch(`/api/logistics?${params}`);
     const data = await response.json();
     
-    if (data.success) {
-      return data.data;
+    if (response.ok) {
+      return data;
     }
     
-    throw new Error('Erro ao buscar cotações');
+    throw new Error(data.error || 'Erro ao buscar cotações');
   } catch (error) {
     console.error('Erro nas cotações de frete:', error);
     throw error;

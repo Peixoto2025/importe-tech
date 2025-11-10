@@ -1,424 +1,314 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase-client';
+import { ContainerLoader } from '@/components/ui/ContainerLoader';
+
+type Doc = {
+  id: string;
+  file_name: string;
+  file_path: string;
+  mime_type: string | null;
+  file_size: number | null;
+  uploaded_at: string;
+  user_id: string;
+  profiles?: { full_name?: string | null; email?: string | null } | null;
+};
 
 export default function AdminDocumentsPage() {
-  const [selectedClient, setSelectedClient] = useState<string>('1');
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
-  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [rows, setRows] = useState<Doc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedType, setSelectedType] = useState('all');
 
-  const clients = [
-    { id: '1', name: 'TechCorp Brasil', status: 'active' },
-    { id: '2', name: 'Global Imports', status: 'active' },
-    { id: '3', name: 'Supply Chain SA', status: 'pending' },
-    { id: '4', name: 'Import Solutions', status: 'active' },
-    { id: '5', name: 'Trade Masters', status: 'inactive' }
-  ];
+  const load = async () => {
+    setLoading(true);
+    // Graças às políticas RLS, o admin só verá docs dos usuários vinculados a ele.
+    const { data, error } = await supabase
+      .from('documents_meta')
+      .select(`
+        id, file_name, file_path, mime_type, file_size, uploaded_at, user_id,
+        profiles:user_id ( full_name, email )
+      `)
+      .order('uploaded_at', { ascending: false })
+      .limit(200);
 
-  const categories = [
-    { id: 'contratos', name: 'Contratos', count: 45, color: 'blue' },
-    { id: 'faturas', name: 'Faturas', count: 178, color: 'green' },
-    { id: 'documentos-aduaneiros', name: 'Documentos Aduaneiros', count: 89, color: 'purple' },
-    { id: 'certificados', name: 'Certificados', count: 67, color: 'orange' },
-    { id: 'propostas', name: 'Propostas', count: 234, color: 'red' },
-    { id: 'outros', name: 'Outros', count: 123, color: 'gray' }
-  ];
+    if (error) console.error(error);
+    setRows(data || []);
+    setLoading(false);
+  };
 
-  const documents = [
-    {
-      id: '1',
-      name: 'Contrato_TechCorp_2024.pdf',
-      category: 'Contratos',
-      client: 'TechCorp Brasil',
-      size: '2.4 MB',
-      uploadDate: '2024-01-15',
-      uploadedBy: 'Ana Silva',
-      status: 'aprovado',
-      tags: ['Importante', 'Assinado'],
-      description: 'Contrato principal de fornecimento 2024',
-      version: '2.1',
-      expiryDate: '2024-12-31'
-    },
-    {
-      id: '2',
-      name: 'Fatura_Global_Janeiro.pdf',
-      category: 'Faturas',
-      client: 'Global Imports',
-      size: '1.8 MB',
-      uploadDate: '2024-01-14',
-      uploadedBy: 'Carlos Costa',
-      status: 'pendente',
-      tags: ['Pagamento'],
-      description: 'Fatura referente às importações de janeiro',
-      version: '1.0',
-      expiryDate: '2024-02-15'
-    },
-    {
-      id: '3',
-      name: 'DI_Supply_Chain_001.pdf',
-      category: 'Documentos Aduaneiros',
-      client: 'Supply Chain SA',
-      size: '956 KB',
-      uploadDate: '2024-01-12',
-      uploadedBy: 'Maria Santos',
-      status: 'processando',
-      tags: ['Urgente', 'Desembaraço'],
-      description: 'Declaração de Importação - Lote 001',
-      version: '1.0',
-      expiryDate: '2024-01-30'
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleDownload = async (filePath: string, fileName: string) => {
+    try {
+      const { data, error } = await supabase.storage
+        .from('documents')
+        .createSignedUrl(filePath, 3600); // 1 hora de validade
+
+      if (error) {
+        console.error('Erro ao gerar URL:', error);
+        return;
+      }
+
+      // Criar link temporário para download
+      const link = document.createElement('a');
+      link.href = data.signedUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (error) {
+      console.error('Erro no download:', error);
     }
-  ];
+  };
 
-  const filteredDocuments = selectedClient 
-    ? documents.filter(doc => doc.client === clients.find(c => c.id === selectedClient)?.name)
-    : documents;
+  const filteredRows = rows.filter(doc => {
+    const matchesSearch = doc.file_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         doc.profiles?.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         doc.profiles?.email?.toLowerCase().includes(searchTerm.toLowerCase());
+    
+    const matchesType = selectedType === 'all' || doc.mime_type?.includes(selectedType);
+    
+    return matchesSearch && matchesType;
+  });
+
+  const getFileIcon = (mimeType: string | null) => {
+    if (!mimeType) return 'ri-file-line';
+    if (mimeType.includes('pdf')) return 'ri-file-pdf-line';
+    if (mimeType.includes('image')) return 'ri-image-line';
+    if (mimeType.includes('excel') || mimeType.includes('spreadsheet')) return 'ri-file-excel-line';
+    if (mimeType.includes('word') || mimeType.includes('document')) return 'ri-file-word-line';
+    return 'ri-file-line';
+  };
+
+  const formatFileSize = (bytes: number | null) => {
+    if (!bytes) return '-';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  };
+
+  const getUniqueTypes = () => {
+    const types = new Set<string>();
+    rows.forEach(doc => {
+      if (doc.mime_type) {
+        if (doc.mime_type.includes('pdf')) types.add('pdf');
+        else if (doc.mime_type.includes('image')) types.add('image');
+        else if (doc.mime_type.includes('excel') || doc.mime_type.includes('spreadsheet')) types.add('excel');
+        else if (doc.mime_type.includes('word') || doc.mime_type.includes('document')) types.add('word');
+        else types.add('outros');
+      }
+    });
+    return Array.from(types);
+  };
+
+  if (loading) {
+    return <ContainerLoader />;
+  }
 
   return (
     <div className="p-6 space-y-6">
-      {/* Header */}
-      <div className="flex justify-between items-start">
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Gestão de Documentos</h1>
-          <p className="text-gray-600 mt-1">Controle completo dos documentos de todos os clientes</p>
+          <h1 className="text-2xl font-bold text-gray-900">Documentos dos Clientes</h1>
+          <p className="text-gray-600 mt-1">
+            Gerencie todos os documentos enviados pelos clientes
+          </p>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <i className="ri-building-line text-gray-500"></i>
-            <select 
-              value={selectedClient}
-              onChange={(e) => setSelectedClient(e.target.value)}
-              className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            >
-              <option value="">Todos os Clientes</option>
-              {clients.map(client => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2 whitespace-nowrap">
-            <i className="ri-upload-line"></i>
-            Upload Documento
-          </button>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-gray-500">
+            {filteredRows.length} de {rows.length} documentos
+          </span>
         </div>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Total Documentos</p>
-              <p className="text-2xl font-bold text-gray-900">1,736</p>
-            </div>
-            <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
-              <i className="ri-file-text-line text-blue-600 text-xl"></i>
-            </div>
-          </div>
-          <p className="text-xs text-green-600 mt-2">+156 este mês</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Pendentes</p>
-              <p className="text-2xl font-bold text-orange-600">47</p>
-            </div>
-            <div className="w-12 h-12 bg-orange-100 rounded-lg flex items-center justify-center">
-              <i className="ri-time-line text-orange-600 text-xl"></i>
-            </div>
-          </div>
-          <p className="text-xs text-orange-600 mt-2">Aguardando aprovação</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Aprovados</p>
-              <p className="text-2xl font-bold text-green-600">1,689</p>
-            </div>
-            <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
-              <i className="ri-check-line text-green-600 text-xl"></i>
-            </div>
-          </div>
-          <p className="text-xs text-green-600 mt-2">97.3% taxa aprovação</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Armazenamento</p>
-              <p className="text-2xl font-bold text-purple-600">2.8</p>
-            </div>
-            <div className="w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center">
-              <i className="ri-hard-drive-line text-purple-600 text-xl"></i>
-            </div>
-          </div>
-          <p className="text-xs text-purple-600 mt-2">GB utilizados</p>
-        </div>
-      </div>
-
-      {/* Categories */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Categorias de Documentos</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {categories.map((category) => (
-            <button
-              key={category.id}
-              onClick={() => setSelectedCategory(category.id)}
-              className={`p-4 rounded-lg border-2 transition-all ${
-                selectedCategory === category.id 
-                  ? `border-${category.color}-500 bg-${category.color}-50` 
-                  : 'border-gray-200 hover:border-gray-300'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div className="text-left">
-                  <h4 className="font-medium text-gray-900">{category.name}</h4>
-                  <p className="text-sm text-gray-600">{category.count} documentos</p>
-                </div>
-                <div className={`w-10 h-10 bg-${category.color}-100 rounded-lg flex items-center justify-center`}>
-                  <i className={`ri-file-text-line text-${category.color}-600`}></i>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Filters and View Toggle */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-        <div className="flex justify-between items-center">
-          <div className="flex items-center gap-4">
+      {/* Filtros */}
+      <div className="bg-white rounded-lg border p-4">
+        <div className="flex flex-col sm:flex-row gap-4">
+          <div className="flex-1">
             <div className="relative">
               <i className="ri-search-line absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
               <input
                 type="text"
-                placeholder="Buscar documentos..."
-                className="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                placeholder="Buscar por nome do arquivo ou usuário..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
-            <select className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-              <option value="">Todos os Status</option>
-              <option value="aprovado">Aprovado</option>
-              <option value="pendente">Pendente</option>
-              <option value="processando">Processando</option>
-              <option value="rejeitado">Rejeitado</option>
-            </select>
-            <select className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-              <option value="">Todas as Categorias</option>
-              {categories.map(cat => (
-                <option key={cat.id} value={cat.id}>{cat.name}</option>
+          </div>
+          <div className="sm:w-48">
+            <select
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="all">Todos os tipos</option>
+              {getUniqueTypes().map(type => (
+                <option key={type} value={type}>
+                  {type === 'pdf' ? 'PDF' : 
+                   type === 'image' ? 'Imagens' :
+                   type === 'excel' ? 'Excel' :
+                   type === 'word' ? 'Word' : 'Outros'}
+                </option>
               ))}
             </select>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setViewMode('list')}
-              className={`p-2 rounded-lg ${viewMode === 'list' ? 'bg-blue-100 text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
-            >
-              <i className="ri-list-check text-lg"></i>
-            </button>
-            <button
-              onClick={() => setViewMode('grid')}
-              className={`p-2 rounded-lg ${viewMode === 'grid' ? 'bg-blue-100 text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
-            >
-              <i className="ri-grid-line text-lg"></i>
-            </button>
           </div>
         </div>
       </div>
 
-      {/* Documents List/Grid */}
-      {viewMode === 'list' ? (
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-          <div className="px-6 py-4 border-b border-gray-200">
-            <h3 className="text-lg font-semibold text-gray-900">Lista de Documentos</h3>
+      {/* Tabela de Documentos */}
+      <div className="bg-white rounded-lg border overflow-hidden">
+        {filteredRows.length === 0 ? (
+          <div className="p-8 text-center">
+            <i className="ri-file-line text-4xl text-gray-300 mb-4"></i>
+            <h3 className="text-lg font-medium text-gray-900 mb-2">
+              {searchTerm || selectedType !== 'all' ? 'Nenhum documento encontrado' : 'Nenhum documento enviado'}
+            </h3>
+            <p className="text-gray-500">
+              {searchTerm || selectedType !== 'all' 
+                ? 'Tente ajustar os filtros de busca'
+                : 'Os documentos enviados pelos clientes aparecerão aqui'
+              }
+            </p>
           </div>
+        ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
-              <thead className="bg-gray-50">
+              <thead className="bg-gray-50 border-b">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Documento</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Cliente</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Categoria</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Detalhes</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Arquivo
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Cliente
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Tipo
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Tamanho
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Enviado em
+                  </th>
+                  <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Ações
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
-                {filteredDocuments.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        <div className="w-10 h-10 bg-red-100 rounded-lg flex items-center justify-center mr-3">
-                          <i className="ri-file-pdf-line text-red-600"></i>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {filteredRows.map(doc => (
+                  <tr key={doc.id} className="hover:bg-gray-50 transition-colors">
+                    <td className="px-4 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 flex items-center justify-center">
+                          <i className={`${getFileIcon(doc.mime_type)} text-lg text-gray-600`}></i>
                         </div>
                         <div>
-                          <div className="text-sm font-medium text-gray-900">{doc.name}</div>
-                          <div className="text-sm text-gray-500">v{doc.version} • {doc.size}</div>
+                          <div className="font-medium text-gray-900 truncate max-w-xs" title={doc.file_name}>
+                            {doc.file_name}
+                          </div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{doc.client}</div>
-                      <div className="text-sm text-gray-500">Por: {doc.uploadedBy}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">
-                        {doc.category}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">Upload: {doc.uploadDate}</div>
-                      <div className="text-sm text-gray-500">Expira: {doc.expiryDate}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                        doc.status === 'aprovado' ? 'bg-green-100 text-green-800' :
-                        doc.status === 'pendente' ? 'bg-yellow-100 text-yellow-800' :
-                        doc.status === 'processando' ? 'bg-blue-100 text-blue-800' :
-                        'bg-red-100 text-red-800'
-                      }`}>
-                        {doc.status.charAt(0).toUpperCase() + doc.status.slice(1)}
-                      </span>
-                      <div className="flex gap-1 mt-1">
-                        {doc.tags.map((tag, index) => (
-                          <span key={index} className="inline-flex px-1 py-0.5 text-xs bg-gray-100 text-gray-600 rounded">
-                            {tag}
-                          </span>
-                        ))}
+                    <td className="px-4 py-4">
+                      <div className="text-sm">
+                        <div className="font-medium text-gray-900">
+                          {doc.profiles?.full_name || 'Nome não informado'}
+                        </div>
+                        <div className="text-gray-500">
+                          {doc.profiles?.email || doc.user_id}
+                        </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <div className="flex items-center gap-2">
-                        <button className="text-blue-600 hover:text-blue-900">
-                          <i className="ri-download-line"></i>
-                        </button>
-                        <button className="text-green-600 hover:text-green-900">
-                          <i className="ri-eye-line"></i>
-                        </button>
-                        <button className="text-purple-600 hover:text-purple-900">
-                          <i className="ri-share-line"></i>
-                        </button>
-                        <button className="text-gray-600 hover:text-gray-900">
-                          <i className="ri-more-line"></i>
-                        </button>
-                      </div>
+                    <td className="px-4 py-4">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                        {doc.mime_type?.split('/')[1]?.toUpperCase() || 'UNKNOWN'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-4 text-right text-sm text-gray-900">
+                      {formatFileSize(doc.file_size)}
+                    </td>
+                    <td className="px-4 py-4 text-sm text-gray-900">
+                      {new Date(doc.uploaded_at).toLocaleString('pt-BR')}
+                    </td>
+                    <td className="px-4 py-4 text-center">
+                      <button
+                        onClick={() => handleDownload(doc.file_path, doc.file_name)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
+                        title="Baixar arquivo"
+                      >
+                        <i className="ri-download-line text-sm"></i>
+                        Baixar
+                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      {/* Estatísticas */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="bg-white rounded-lg border p-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
+              <i className="ri-file-line text-blue-600"></i>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-gray-900">{rows.length}</div>
+              <div className="text-sm text-gray-500">Total de Documentos</div>
+            </div>
+          </div>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredDocuments.map((doc) => (
-            <div key={doc.id} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <div className="flex items-center justify-between mb-4">
-                <div className="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center">
-                  <i className="ri-file-pdf-line text-red-600 text-xl"></i>
-                </div>
-                <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                  doc.status === 'aprovado' ? 'bg-green-100 text-green-800' :
-                  doc.status === 'pendente' ? 'bg-yellow-100 text-yellow-800' :
-                  doc.status === 'processando' ? 'bg-blue-100 text-blue-800' :
-                  'bg-red-100 text-red-800'
-                }`}>
-                  {doc.status.charAt(0).toUpperCase() + doc.status.slice(1)}
-                </span>
-              </div>
-              
-              <h3 className="text-lg font-semibold text-gray-900 mb-2 truncate">{doc.name}</h3>
-              <p className="text-sm text-gray-600 mb-3">{doc.description}</p>
-              
-              <div className="space-y-2 mb-4">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Cliente:</span>
-                  <span className="text-gray-900">{doc.client}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Categoria:</span>
-                  <span className="text-blue-600">{doc.category}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Tamanho:</span>
-                  <span className="text-gray-900">{doc.size}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Versão:</span>
-                  <span className="text-gray-900">v{doc.version}</span>
-                </div>
-              </div>
-              
-              <div className="flex gap-1 mb-4 flex-wrap">
-                {doc.tags.map((tag, index) => (
-                  <span key={index} className="inline-flex px-2 py-1 text-xs bg-gray-100 text-gray-600 rounded">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-              
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-gray-500">
-                  Upload: {doc.uploadDate}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button className="w-8 h-8 flex items-center justify-center rounded-lg bg-blue-100 text-blue-600 hover:bg-blue-200">
-                    <i className="ri-download-line"></i>
-                  </button>
-                  <button className="w-8 h-8 flex items-center justify-center rounded-lg bg-green-100 text-green-600 hover:bg-green-200">
-                    <i className="ri-eye-line"></i>
-                  </button>
-                  <button className="w-8 h-8 flex items-center justify-center rounded-lg bg-purple-100 text-purple-600 hover:bg-purple-200">
-                    <i className="ri-share-line"></i>
-                  </button>
-                </div>
-              </div>
+
+        <div className="bg-white rounded-lg border p-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+              <i className="ri-file-pdf-line text-green-600"></i>
             </div>
-          ))}
+            <div>
+              <div className="text-2xl font-bold text-gray-900">
+                {rows.filter(d => d.mime_type?.includes('pdf')).length}
+              </div>
+              <div className="text-sm text-gray-500">Arquivos PDF</div>
+            </div>
+          </div>
         </div>
-      )}
 
-      {/* Quick Actions */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Ações Rápidas</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <button className="p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors">
-            <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center mb-3">
-              <i className="ri-upload-line text-white"></i>
+        <div className="bg-white rounded-lg border p-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
+              <i className="ri-image-line text-purple-600"></i>
             </div>
-            <h4 className="font-medium text-gray-900 mb-1">Upload Documento</h4>
-            <p className="text-sm text-gray-600">Adicionar novo arquivo</p>
-          </button>
+            <div>
+              <div className="text-2xl font-bold text-gray-900">
+                {rows.filter(d => d.mime_type?.includes('image')).length}
+              </div>
+              <div className="text-sm text-gray-500">Imagens</div>
+            </div>
+          </div>
+        </div>
 
-          <button className="p-4 bg-green-50 rounded-lg hover:bg-green-100 transition-colors">
-            <div className="w-8 h-8 bg-green-600 rounded-lg flex items-center justify-center mb-3">
-              <i className="ri-scan-line text-white"></i>
+        <div className="bg-white rounded-lg border p-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center">
+              <i className="ri-hard-drive-line text-orange-600"></i>
             </div>
-            <h4 className="font-medium text-gray-900 mb-1">Escanear Documento</h4>
-            <p className="text-sm text-gray-600">Digitalizar físico</p>
-          </button>
-
-          <button className="p-4 bg-purple-50 rounded-lg hover:bg-purple-100 transition-colors">
-            <div className="w-8 h-8 bg-purple-600 rounded-lg flex items-center justify-center mb-3">
-              <i className="ri-folder-line text-white"></i>
+            <div>
+              <div className="text-2xl font-bold text-gray-900">
+                {(rows.reduce((acc, d) => acc + (d.file_size || 0), 0) / 1024 / 1024).toFixed(1)} MB
+              </div>
+              <div className="text-sm text-gray-500">Espaço Total</div>
             </div>
-            <h4 className="font-medium text-gray-900 mb-1">Organizar Pastas</h4>
-            <p className="text-sm text-gray-600">Estruturar arquivos</p>
-          </button>
-
-          <button className="p-4 bg-orange-50 rounded-lg hover:bg-orange-100 transition-colors">
-            <div className="w-8 h-8 bg-orange-600 rounded-lg flex items-center justify-center mb-3">
-              <i className="ri-download-line text-white"></i>
-            </div>
-            <h4 className="font-medium text-gray-900 mb-1">Backup</h4>
-            <p className="text-sm text-gray-600">Download completo</p>
-          </button>
+          </div>
         </div>
       </div>
     </div>

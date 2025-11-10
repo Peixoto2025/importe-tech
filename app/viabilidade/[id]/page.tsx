@@ -6,6 +6,7 @@ export async function generateStaticParams() {
     { id: 'VIA-001' },
     { id: 'VIA-002' },
     { id: 'VIA-003' },
+    { id: '1234' }
   ];
 }
 

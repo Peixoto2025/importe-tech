@@ -1,9 +1,10 @@
 
 'use client';
 
+import React from 'react';
 import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { useRBAC } from './RBACProvider';
+import { useRBAC } from '../admin/RBACProvider';
 
 interface RouteGuardProps {
   children: React.ReactNode;

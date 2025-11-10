@@ -2,1227 +2,862 @@
 
 import { useState, useRef, useEffect } from 'react';
 import Header from '../../components/Header';
-import Card from '../../components/ui/Card';
-import Button from '../../components/ui/Button';
-import Link from 'next/link';
-import { SourcingService, DatabaseProduct, SearchFilters } from '../../lib/supabase-client';
-import MetabuscaAPI from '../../lib/metabusca-api';
-import { supabase } from '@/lib/supabase-client';
-import { useRouter } from 'next/navigation';
+import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
 
-type TabType = 'search' | 'request' | 'orders';
-
-interface Order {
+interface Product {
   id: string;
   title: string;
-  status: string;
-  total_amount?: number;
-  created_at: string;
-  quantity?: number;
+  price: string;
+  minOrder: string;
+  supplier: string;
+  location: string;
+  rating: number;
+  verified: boolean;
+  image: string;
+  url: string;
+  marketplace?: string;
+  imageUrl?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  moq?: string;
+  platform?: string;
+  productUrl?: string;
 }
 
-interface ProductItem {
-  id: string;
-  title: string;
-  description: string;
-  quantity: string;
-  target_price: string;
-  supplier_url: string;
-  comments: string;
+interface SearchFilters {
+  alibaba: boolean;
+  ali1688: boolean;
+  madeInChina: boolean;
+  yiwugo: boolean;
+  platforms: string[];
+  sortBy: string;
+  maxResults: number;
+  limit: number;
 }
 
 export default function SourcingPage() {
-  const router = useRouter();
-  const [activeTab, setActiveTab] = useState<TabType>('search');
-  const [activeSearchType, setActiveSearchType] = useState<'text' | 'image'>('text');
-  const [textQuery, setTextQuery] = useState('');
-  const [selectedImage, setSelectedImage] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [showFilters, setShowFilters] = useState(false);
-  const [savedMessage, setSavedMessage] = useState<string | null>(null);
-  const [addedToOrderMessage, setAddedToOrderMessage] = useState<string | null>(null);
-  const [usdToBrlRate, setUsdToBrlRate] = useState<number>(5.85);
-  const [searchProgress, setSearchProgress] = useState<string>('');
-  const [isExporting, setIsExporting] = useState(false);
-  
-  // Request form states - Multiple products support
+  const [activeTab, setActiveTab] = useState('search');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchImage, setSearchImage] = useState<File | null>(null);
+  const [searchImagePreview, setSearchImagePreview] = useState<string | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
-  const [dragActive, setDragActive] = useState(false);
-  const [requestTitle, setRequestTitle] = useState('');
-  const [requestComments, setRequestComments] = useState('');
-  
-  // Multiple products state
-  const [products, setProducts] = useState<ProductItem[]>([{
-    id: '1',
-    title: '',
-    description: '',
-    quantity: '',
-    target_price: '',
-    supplier_url: '',
-    comments: ''
-  }]);
-
+  const [isSearching, setIsSearching] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [showRequestModal, setShowRequestModal] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const supabase = createClientComponentClient();
 
   const [filters, setFilters] = useState<SearchFilters>({
-    sources: ['1688', 'alibaba', 'madeinchina', 'yiwugo'],
-    priceRange: [0, 1000],
-    category: '',
-    minMoq: 0,
-    maxMoq: 10000,
-    sortBy: 'relevance'
+    alibaba: true,
+    ali1688: true,
+    madeInChina: true,
+    yiwugo: true,
+    platforms: ['alibaba', '1688', 'made-in-china', 'yiwugo'],
+    sortBy: 'relevance',
+    maxResults: 20,
+    limit: 20
   });
 
-  // Load orders when orders tab is active
-  useEffect(() => {
-    if (activeTab === 'orders') {
-      // Redirect to sourcing requests page for real-time tracking
-      router.push('/sourcing/requests');
-    }
-  }, [activeTab, router]);
+  const [requestForm, setRequestForm] = useState({
+    quantity: '',
+    targetPrice: '',
+    comments: '',
+    attachments: [] as File[],
+    urgency: 'normal'
+  });
 
-  // Buscar cotação do dólar real
   useEffect(() => {
-    fetchExchangeRate();
+    setMounted(true);
   }, []);
 
-  const fetchExchangeRate = async () => {
-    try {
-      const response = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
-      const data = await response.json();
-      const rate = data.rates?.BRL || 5.85;
-      setUsdToBrlRate(rate);
-    } catch (error) {
-      console.error('Erro ao buscar cotação:', error);
-      setUsdToBrlRate(5.85);
-    }
-  };
-
-  const executeSearch = () => {
-    if (activeSearchType === 'text' && textQuery.trim()) {
-      handleSearch();
-    } else if (activeSearchType === 'image' && selectedImage) {
-      handleSearch();
-    } else {
-      alert('Digite um termo de busca ou selecione uma imagem');
-    }
-  };
-
-  const handleSearch = async () => {
-    if (activeSearchType === 'text' && !textQuery.trim()) {
-      alert('Digite um termo para buscar');
-      return;
-    }
-
-    if (activeSearchType === 'image' && !selectedImage) {
-      alert('Selecione uma imagem para buscar');
-      return;
-    }
-
-    if (filters.sources.length === 0) {
-      alert('Selecione pelo menos uma fonte de busca');
-      return;
-    }
-
-    setIsSearching(true);
-    setSearchResults([]);
-    setSearchProgress('Conectando aos marketplaces...');
-    
-    try {
-      if (activeSearchType === 'text') {
-        setSearchProgress(`Buscando "${textQuery}" em ${filters.sources.join(', ')}...`);
-        
-        const { results } = await MetabuscaAPI.searchProducts(textQuery, {
-          sources: filters.sources,
-          searchType: 'text'
-        });
-
-        setSearchProgress('Processando resultados...');
-        
-        let filteredResults = results;
-        
-        if (filters.priceRange[0] > 0 || filters.priceRange[1] < 1000) {
-          filteredResults = filteredResults.filter(product => 
-            product.price.min >= filters.priceRange[0] && 
-            product.price.max <= filters.priceRange[1]
-          );
-        }
-        
-        if (filters.category) {
-          filteredResults = filteredResults.filter(product => 
-            product.category.toLowerCase().includes(filters.category.toLowerCase())
-          );
-        }
-        
-        if (filters.minMoq > 0) {
-          filteredResults = filteredResults.filter(product => product.moq >= filters.minMoq);
-        }
-        
-        if (filters.maxMoq < 10000) {
-          filteredResults = filteredResults.filter(product => product.moq <= filters.maxMoq);
-        }
-
-        switch (filters.sortBy) {
-          case 'price_asc':
-            filteredResults.sort((a, b) => a.price.min - b.price.min);
-            break;
-          case 'price_desc':
-            filteredResults.sort((a, b) => b.price.max - a.price.max);
-            break;
-          case 'rating':
-            filteredResults.sort((a, b) => parseFloat(b.supplier.rating) - parseFloat(a.supplier.rating));
-            break;
-          case 'moq':
-            filteredResults.sort((a, b) => a.moq - b.moq);
-            break;
-          default:
-            break;
-        }
-
-        setSearchResults(filteredResults);
-        
-      } else {
-        setSearchProgress('Analisando imagem e buscando produtos similares...');
-        
-        const { results } = await MetabuscaAPI.searchByImage(selectedImage!, filters.sources);
-        setSearchResults(results);
-      }
-
-      setSearchProgress('');
-      
-    } catch (error) {
-      console.error('Erro na busca:', error);
-      alert('Erro ao realizar busca. Verifique sua conexão e tente novamente.');
-      setSearchProgress('');
-    } finally {
-      setIsSearching(false);
-    }
-  };
-
-  const addProduct = () => {
-    const newProduct: ProductItem = {
-      id: Date.now().toString(),
-      title: '',
-      description: '',
-      quantity: '',
-      target_price: '',
-      supplier_url: '',
-      comments: ''
-    };
-    setProducts([...products, newProduct]);
-  };
-
-  const removeProduct = (id: string) => {
-    if (products.length > 1) {
-      setProducts(products.filter(p => p.id !== id));
-    }
-  };
-
-  const updateProduct = (id: string, field: keyof ProductItem, value: string) => {
-    setProducts(products.map(p => 
-      p.id === id ? { ...p, [field]: value } : p
-    ));
-  };
-
-  const isFormValid = requestTitle.trim() && products.every(p => 
-    p.title.trim() && p.description.trim() && p.quantity.trim()
-  );
-
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
-      setDragActive(true);
-    } else if (e.type === "dragleave") {
-      setDragActive(false);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const newFiles = Array.from(e.dataTransfer.files).filter(file => 
-        file.size <= 10 * 1024 * 1024
-      );
-      setFiles(prev => [...prev, ...newFiles]);
-    }
-  };
-
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      const newFiles = Array.from(e.target.files).filter(file => 
-        file.size <= 10 * 1024 * 1024
-      );
-      setFiles(prev => [...prev, ...newFiles]);
-    }
-  };
-
-  const removeFile = (index: number) => {
-    setFiles(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const formatFileSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isFormValid) return;
-    
-    setLoading(true);
-
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        alert('Você precisa estar logado para criar uma solicitação');
-        setLoading(false);
-        return;
-      }
-
-      console.log('Creating request for user:', user.id);
-      console.log('Request data:', {
-        title: requestTitle,
-        products: products.length,
-        files: files.length
-      });
-
-      // Calculate total estimated value
-      const totalEstimatedValue = products.reduce((sum, product) => {
-        const price = parseFloat(product.target_price) || 0;
-        const qty = parseInt(product.quantity) || 0;
-        return sum + (price * qty);
-      }, 0);
-
-      // Create main request - Using correct column names
-      const requestData = {
-        created_by: user.id,
-        title: requestTitle.trim(),
-        description: requestComments?.trim() || `Solicitação com ${products.length} produto(s)`,
-        quantity: products.reduce((sum, p) => sum + (parseInt(p.quantity) || 0), 0),
-        target_price_usd: totalEstimatedValue > 0 ? totalEstimatedValue : null,
-        status: 'pending',
-        created_at: new Date().toISOString()
-      };
-
-      console.log('Inserting request data:', requestData);
-
-      const { data: requestResult, error: requestError } = await supabase
-        .from('sourcing_requests')
-        .insert(requestData)
-        .select('*')
-        .single();
-
-      if (requestError) {
-        console.error('Error creating request:', requestError);
-        throw new Error(`Falha ao criar solicitação: ${requestError.message}`);
-      }
-
-      if (!requestResult) {
-        throw new Error('Solicitação criada mas dados não foram retornados');
-      }
-
-      console.log('Request created successfully:', requestResult);
-
-      // Create RFQ for tracking with RFQ system - with better error handling
-      try {
-        const rfqData = {
-          user_id: user.id,
-          title: requestTitle.trim(),
-          description: requestComments?.trim() || `Solicitação de sourcing com ${products.length} produto(s)`,
-          status: 'draft',
-          total_suppliers: 0,
-          created_at: new Date().toISOString()
-        };
-
-        console.log('Creating RFQ:', rfqData);
-
-        const { data: rfqResult, error: rfqError } = await supabase
-          .from('rfqs')
-          .insert(rfqData)
-          .select('*')
-          .single();
-
-        if (rfqError) {
-          console.error('Error creating RFQ:', rfqError);
-        } else if (rfqResult) {
-          console.log('RFQ created successfully:', rfqResult);
-
-          // Create individual product items with better validation
-          const rfqItemsPromises = products.map(async (product) => {
-            const itemData = {
-              rfq_id: rfqResult.id,
-              product_name: product.title.trim(),
-              description: product.description.trim(),
-              quantity: Math.max(1, parseInt(product.quantity) || 1),
-              target_price_usd: parseFloat(product.target_price) > 0 ? parseFloat(product.target_price) : null,
-              supplier_url: product.supplier_url?.trim() || null,
-              comments: product.comments?.trim() || null
-            };
-
-            console.log('Creating RFQ item:', itemData);
-
-            const { error: itemError } = await supabase
-              .from('rfq_items')
-              .insert(itemData);
-
-            if (itemError) {
-              console.error('Error creating RFQ item:', itemError);
-              return { success: false, error: itemError };
-            }
-            return { success: true };
-          });
-
-          await Promise.all(rfqItemsPromises);
-        }
-      } catch (rfqError) {
-        console.error('RFQ creation failed:', rfqError);
-        // Continue without RFQ - main request was successful
-      }
-
-      // Upload files if any - with better error handling
-      if (files.length > 0) {
-        console.log('Uploading files:', files.length);
-        
-        const uploadPromises = files.map(async (file, index) => {
-          try {
-            const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-            const fileName = `${requestResult.id}/${Date.now()}-${index}-${sanitizedFileName}`;
-            
-            const { data: uploadData, error: uploadError } = await supabase.storage
-              .from('sourcing_attachments')
-              .upload(fileName, file, {
-                cacheControl: '3600',
-                upsert: false
-              });
-            
-            if (uploadError) {
-              console.error('File upload error:', uploadError);
-              return { success: false, error: uploadError };
-            }
-
-            if (uploadData) {
-              const { data: urlData } = supabase.storage
-                .from('sourcing_attachments')
-                .getPublicUrl(fileName);
-              
-              const { error: attachmentError } = await supabase
-                .from('sourcing_attachment')
-                .insert({
-                  request_id: requestResult.id,
-                  file_url: urlData.publicUrl,
-                  mime: file.type,
-                  file_name: file.name,
-                  file_size: file.size
-                });
-              
-              if (attachmentError) {
-                console.error('Attachment record error:', attachmentError);
-                return { success: false, error: attachmentError };
-              }
-              
-              console.log('File uploaded successfully:', fileName);
-              return { success: true };
-            }
-          } catch (fileError) {
-            console.error('File processing error:', fileError);
-            return { success: false, error: fileError };
-          }
-        });
-
-        await Promise.all(uploadPromises);
-      }
-
-      // Reset form
-      setRequestTitle('');
-      setRequestComments('');
-      setProducts([{
-        id: '1',
-        title: '',
-        description: '',
-        quantity: '',
-        target_price: '',
-        supplier_url: '',
-        comments: ''
-      }]);
-      setFiles([]);
-
-      alert('Solicitação criada com sucesso!');
-      // Redirect to tracking page
-      router.push('/sourcing/requests');
-      
-    } catch (error) {
-      console.error('Erro detalhado ao criar solicitação:', error);
-      
-      const errorMessage = error instanceof Error 
-        ? error.message 
-        : 'Erro inesperado ao criar solicitação. Tente novamente.';
-      
-      alert(errorMessage);
-    } finally {
-      setLoading(false);
+  const handleImageClick = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.click();
     }
   };
 
   const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (!file.type.startsWith('image/')) {
-        alert('Por favor, selecione apenas arquivos de imagem.');
-        return;
-      }
-
+      // Validação de tamanho (máximo 10MB)
       if (file.size > 10 * 1024 * 1024) {
-        alert('O arquivo deve ter no máximo 10MB.');
+        alert('Arquivo muito grande. Máximo 10MB.');
         return;
       }
 
-      setSelectedImage(file);
+      // Validação de tipo de arquivo
+      if (!file.type.startsWith('image/')) {
+        alert('Por favor, selecione apenas imagens (PNG, JPG, JPEG).');
+        return;
+      }
+
+      setSearchImage(file);
       
+      // Criar preview da imagem
       const reader = new FileReader();
       reader.onload = (e) => {
-        setImagePreview(e.target?.result as string);
+        setSearchImagePreview(e.target?.result as string);
       };
       reader.readAsDataURL(file);
+
+      // Limpar busca por texto quando imagem é selecionada
+      setSearchQuery('');
     }
   };
 
   const removeImage = () => {
-    setSelectedImage(null);
-    setImagePreview(null);
+    setSearchImage(null);
+    setSearchImagePreview(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'pending': return 'bg-yellow-100 text-yellow-800';
-      case 'in_progress': return 'bg-blue-100 text-blue-800';
-      case 'completed': return 'bg-green-100 text-green-800';
-      case 'cancelled': return 'bg-red-100 text-red-800';
-      default: return 'bg-gray-100 text-gray-800';
+  const searchProducts = async () => {
+    if (!searchQuery.trim() && !searchImage) {
+      alert('Digite um produto ou faça upload de uma imagem para buscar.');
+      return;
+    }
+
+    if (filters.platforms.length === 0) {
+      alert('Selecione pelo menos um marketplace para buscar.');
+      return;
+    }
+
+    setIsSearching(true);
+    setSearchResults([]);
+
+    try {
+      const allProducts: Product[] = [];
+      const searchPromises: Promise<Product[]>[] = [];
+
+      // Função auxiliar para fazer requisições com tratamento de erro
+      const makeRequest = async (url: string, options: RequestInit = {}): Promise<Product[]> => {
+        try {
+          console.log(`Making request to: ${url}`);
+          
+          const response = await fetch(url, {
+            ...options,
+            headers: {
+              'Content-Type': 'application/json',
+              ...options.headers
+            }
+          });
+
+          console.log(`Response status for ${url}: ${response.status}`);
+
+          if (!response.ok) {
+            console.warn(`API ${url} returned ${response.status}, skipping...`);
+            return [];
+          }
+
+          const contentType = response.headers.get('content-type');
+          if (!contentType || !contentType.includes('application/json')) {
+            console.warn(`Invalid content-type from ${url}, skipping...`);
+            return [];
+          }
+
+          const text = await response.text();
+          if (!text.trim()) {
+            console.warn(`Empty response from ${url}, skipping...`);
+            return [];
+          }
+
+          const data = JSON.parse(text);
+          
+          if (data.items && Array.isArray(data.items)) {
+            console.log(`Successfully got ${data.items.length} items from ${url}`);
+            return data.items;
+          }
+
+          console.warn(`No items array in response from ${url}`);
+          return [];
+        } catch (error) {
+          console.error(`Error fetching from ${url}:`, error);
+          return [];
+        }
+      };
+
+      // Busca no Alibaba (apenas por texto)
+      if (filters.platforms.includes('alibaba') && searchQuery.trim()) {
+        const alibabaPromise = makeRequest(
+          `/api/sourcing/alibaba?q=${encodeURIComponent(searchQuery)}&limit=${filters.limit}`
+        ).then(items => items.map((item: any) => ({
+          ...item,
+          marketplace: 'Alibaba',
+          platform: 'Alibaba',
+          imageUrl: item.image || item.imageUrl,
+          productUrl: item.url || item.productUrl
+        })));
+        searchPromises.push(alibabaPromise);
+      }
+
+      // Busca no 1688 (texto ou imagem)
+      if (filters.platforms.includes('1688')) {
+        if (searchImage) {
+          // Busca por imagem no 1688
+          const imagePromise = new Promise<Product[]>(async (resolve) => {
+            try {
+              const reader = new FileReader();
+              reader.onload = async (e) => {
+                try {
+                  const base64 = e.target?.result as string;
+                  const items = await makeRequest('/api/sourcing/1688-image', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      imageUrl: base64,
+                      limit: filters.limit
+                    })
+                  });
+                  
+                  const products1688 = items.map((item: any) => ({
+                    ...item,
+                    marketplace: '1688',
+                    platform: '1688',
+                    imageUrl: item.image || item.imageUrl,
+                    productUrl: item.url || item.productUrl
+                  }));
+                  resolve(products1688);
+                } catch (err) {
+                  console.error('1688 image search error:', err);
+                  resolve([]);
+                }
+              };
+              reader.onerror = () => {
+                console.error('FileReader error');
+                resolve([]);
+              };
+              reader.readAsDataURL(searchImage);
+            } catch (err) {
+              console.error('Image processing error:', err);
+              resolve([]);
+            }
+          });
+          searchPromises.push(imagePromise);
+        } else if (searchQuery.trim()) {
+          // Busca por texto no 1688
+          const ali1688Promise = makeRequest(
+            `/api/sourcing/1688?q=${encodeURIComponent(searchQuery)}&limit=${filters.limit}`
+          ).then(items => items.map((item: any) => ({
+            ...item,
+            marketplace: '1688',
+            platform: '1688',
+            imageUrl: item.image || item.imageUrl,
+            productUrl: item.url || item.productUrl
+          })));
+          searchPromises.push(ali1688Promise);
+        }
+      }
+
+      // Busca no Made-in-China (apenas por texto)
+      if (filters.platforms.includes('made-in-china') && searchQuery.trim()) {
+        const madeInChinaPromise = makeRequest(
+          `/api/sourcing/made-in-china?q=${encodeURIComponent(searchQuery)}&limit=${filters.limit}`
+        ).then(items => items.map((item: any) => ({
+          ...item,
+          marketplace: 'Made-in-China',
+          platform: 'Made-in-China',
+          imageUrl: item.image || item.imageUrl,
+          productUrl: item.url || item.productUrl
+        })));
+        searchPromises.push(madeInChinaPromise);
+      }
+
+      // Busca no Yiwugo (apenas por texto)
+      if (filters.platforms.includes('yiwugo') && searchQuery.trim()) {
+        const yiwugoPromise = makeRequest(
+          `/api/sourcing/yiwugo?q=${encodeURIComponent(searchQuery)}&limit=${filters.limit}`
+        ).then(items => items.map((item: any) => ({
+          ...item,
+          marketplace: 'Yiwugo',
+          platform: 'Yiwugo',
+          imageUrl: item.image || item.imageUrl,
+          productUrl: item.url || item.productUrl
+        })));
+        searchPromises.push(yiwugoPromise);
+      }
+
+      // Aguarda todas as buscas
+      if (searchPromises.length > 0) {
+        console.log(`Executing ${searchPromises.length} search promises...`);
+        const results = await Promise.all(searchPromises);
+
+        results.forEach((marketplaceProducts, index) => {
+          if (Array.isArray(marketplaceProducts)) {
+            console.log(`Promise ${index} returned ${marketplaceProducts.length} products`);
+            allProducts.push(...marketplaceProducts);
+          } else {
+            console.warn(`Promise ${index} did not return an array:`, marketplaceProducts);
+          }
+        });
+      }
+
+      console.log(`Total products found: ${allProducts.length}`);
+
+      // Ordena os resultados
+      if (filters.sortBy === 'price_low') {
+        allProducts.sort((a, b) => {
+          const priceA = parseFloat(a.price.replace(/[^0-9.]/g, ''));
+          const priceB = parseFloat(b.price.replace(/[^0-9.]/g, ''));
+          return priceA - priceB;
+        });
+      } else if (filters.sortBy === 'price_high') {
+        allProducts.sort((a, b) => {
+          const priceA = parseFloat(a.price.replace(/[^0-9.]/g, ''));
+          const priceB = parseFloat(b.price.replace(/[^0-9.]/g, ''));
+          return priceB - priceA;
+        });
+      } else if (filters.sortBy === 'rating') {
+        allProducts.sort((a, b) => b.rating - a.rating);
+      }
+
+      setSearchResults(allProducts);
+
+      if (allProducts.length === 0) {
+        console.warn('No products found from any marketplace');
+      }
+    } catch (error) {
+      console.error('Search error:', error);
+      alert('Erro ao buscar produtos. Tente novamente.');
+    } finally {
+      setIsSearching(false);
     }
   };
 
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'pending': return 'Pendente';
-      case 'in_progress': return 'Em Andamento';
-      case 'completed': return 'Concluído';
-      case 'cancelled': return 'Cancelado';
-      default: return status;
+  const openRequestModal = (product: Product) => {
+    setSelectedProduct(product);
+    setShowRequestModal(true);
+  };
+
+  const submitRequest = async () => {
+    if (!selectedProduct || !requestForm.quantity) {
+      alert('Preencha todos os campos obrigatórios');
+      return;
+    }
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        alert('Você precisa estar logado para fazer uma solicitação');
+        return;
+      }
+
+      const requestData = {
+        user_id: user.id,
+        product_name: selectedProduct.title,
+        product_url: selectedProduct.url,
+        platform: selectedProduct.platform,
+        supplier_name: selectedProduct.supplier,
+        quantity: parseInt(requestForm.quantity),
+        target_price: requestForm.targetPrice ? parseFloat(requestForm.targetPrice) : null,
+        comments: requestForm.comments,
+        urgency: requestForm.urgency,
+        status: 'pending',
+        created_at: new Date().toISOString()
+      };
+
+      const { error } = await supabase.from('sourcing_requests').insert([requestData]);
+
+      if (error) {
+        console.error('Erro ao criar solicitação:', error);
+        alert('Erro ao enviar solicitação. Tente novamente.');
+        return;
+      }
+
+      alert('Solicitação enviada com sucesso! Nossa equipe entrará em contato em breve.');
+      setShowRequestModal(false);
+      setRequestForm({
+        quantity: '',
+        targetPrice: '',
+        comments: '',
+        attachments: [],
+        urgency: 'normal'
+      });
+      setSelectedProduct(null);
+    } catch (error) {
+      console.error('Erro ao enviar solicitação:', error);
+      alert('Erro ao enviar solicitação. Tente novamente.');
     }
   };
+
+  // Manipular anexos
+  const handleAttachmentUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    setRequestForm(prev => ({
+      ...prev,
+      attachments: [...prev.attachments, ...files]
+    }));
+  };
+
+  const removeAttachment = (index: number) => {
+    setRequestForm(prev => ({
+      ...prev,
+      attachments: prev.attachments.filter((_, i) => i !== index)
+    }));
+  };
+
+  if (!mounted) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600">Carregando...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <Header />
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
+        {/* Header da página */}
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            <i className="ri-global-line mr-3"></i>
-            Central de Sourcing
-          </h1>
-          <p className="text-gray-600">
-            Busque produtos, crie solicitações e gerencie seus pedidos em uma única plataforma
-          </p>
+          <h1 className="text-3xl font-bold text-gray-900">Sourcing Global</h1>
+          <p className="mt-2 text-gray-600">Encontre fornecedores e produtos nos principais marketplaces chineses</p>
         </div>
 
-        {/* Navigation Tabs */}
+        {/* Tabs */}
         <div className="mb-8">
-          <div className="flex space-x-1 bg-gray-100 p-1 rounded-lg w-fit">
-            <button
-              onClick={() => setActiveTab('search')}
-              className={`px-6 py-3 text-sm font-medium rounded-lg transition-all whitespace-nowrap ${
-                activeTab === 'search'
-                  ? 'bg-white text-blue-600 shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <i className="ri-search-line mr-2"></i>
-              Buscar Produtos
-            </button>
-            <button
-              onClick={() => setActiveTab('request')}
-              className={`px-6 py-3 text-sm font-medium rounded-lg transition-all whitespace-nowrap ${
-                activeTab === 'request'
-                  ? 'bg-white text-blue-600 shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <i className="ri-add-circle-line mr-2"></i>
-              Nova Solicitação
-            </button>
-            <button
-              onClick={() => setActiveTab('orders')}
-              className={`px-6 py-3 text-sm font-medium rounded-lg transition-all whitespace-nowrap ${
-                activeTab === 'orders'
-                  ? 'bg-white text-blue-600 shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <i className="ri-file-list-line mr-2"></i>
-              Minhas Solicitações
-            </button>
+          <div className="border-b border-gray-200">
+            <nav className="-mb-px flex space-x-8">
+              <button
+                onClick={() => setActiveTab('search')}
+                className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap ${
+                  activeTab === 'search'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                }`}
+              >
+                <i className="ri-search-line mr-2"></i>
+                Buscar Produtos
+              </button>
+              <button
+                onClick={() => setActiveTab('suppliers')}
+                className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap ${
+                  activeTab === 'suppliers'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                }`}
+              >
+                <i className="ri-building-line mr-2"></i>
+                Fornecedores
+              </button>
+              <button
+                onClick={() => setActiveTab('requests')}
+                className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap ${
+                  activeTab === 'requests'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                }`}
+              >
+                <i className="ri-file-list-line mr-2"></i>
+                Minhas Solicitações
+              </button>
+            </nav>
           </div>
         </div>
 
-        {/* Tab Content */}
+        {/* Conteúdo das tabs */}
         {activeTab === 'search' && (
-          <div className="space-y-8">
-            {/* Search Interface */}
-            <Card>
-              {/* Search Type Tabs */}
-              <div className="flex space-x-1 mb-6 bg-gray-100 p-1 rounded-lg w-fit">
-                <button
-                  onClick={() => setActiveSearchType('text')}
-                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all whitespace-nowrap ${
-                    activeSearchType === 'text'
-                      ? 'bg-white text-blue-600 shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <i className="ri-text text-lg mr-2"></i>
-                  Busca por Texto
-                </button>
-                <button
-                  onClick={() => setActiveSearchType('image')}
-                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all whitespace-nowrap ${
-                    activeSearchType === 'image'
-                      ? 'bg-white text-blue-600 shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <i className="ri-image-line text-lg mr-2"></i>
-                  Busca por Imagem
-                </button>
-              </div>
+          <div className="space-y-6">
+            {/* Área de busca */}
+            <div className="bg-white rounded-lg shadow-sm border p-6">
+              <h2 className="text-xl font-semibold text-gray-900 mb-4">Buscar Produtos</h2>
 
-              {/* Text Search */}
-              {activeSearchType === 'text' && (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <i className="ri-search-line absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 text-xl"></i>
-                    <input
-                      type="text"
-                      value={textQuery}
-                      onChange={(e) => setTextQuery(e.target.value)}
-                      placeholder="Digite o que você procura (ex: smartphone, fone bluetooth, camiseta...)"
-                      className="w-full pl-12 pr-16 py-4 text-lg border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      onKeyPress={(e) => e.key === 'Enter' && executeSearch()}
-                    />
-                    <button
-                      onClick={executeSearch}
-                      disabled={isSearching || !textQuery.trim()}
-                      className="absolute right-2 top-1/2 transform -translate-y-1/2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-                    >
-                      {isSearching ? (
-                        <>
-                          <div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full mr-2"></div>
-                          Buscando...
-                        </>
-                      ) : (
-                        <>
-                          <i className="ri-search-line mr-2"></i>
-                          Buscar
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Image Search */}
-              {activeSearchType === 'image' && (
-                <div className="space-y-4">
-                  {!selectedImage ? (
-                    <label className="flex flex-col items-center justify-center w-full h-48 border-2 border-gray-300 border-dashed rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition-colors">
-                      <div className="space-y-3">
-                        <i className="ri-upload-cloud-line text-4xl text-gray-400"></i>
-                        <div>
-                          <p className="text-lg font-medium text-gray-700">Clique para fazer upload de uma imagem</p>
-                          <p className="text-sm text-gray-500">PNG, JPG até 10MB</p>
-                        </div>
-                      </div>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        className="hidden"
-                        accept="image/*"
-                        onChange={handleImageUpload}
-                      />
-                    </label>
-                  ) : (
-                    <div className="relative">
-                      <div className="flex items-center space-x-4 p-4 bg-green-50 border border-green-200 rounded-lg">
-                        {imagePreview && (
-                          <img
-                            src={imagePreview}
-                            alt="Preview"
-                            className="w-16 h-16 object-cover rounded-lg"
-                          />
-                        )}
-                        <div className="flex-1">
-                          <p className="font-medium text-green-800">Imagem selecionada</p>
-                          <p className="text-sm text-green-600">
-                            {selectedImage.name} ({(selectedImage.size / 1024 / 1024).toFixed(2)} MB)
-                          </p>
-                        </div>
-                        <button
-                          onClick={removeImage}
-                          className="text-red-600 hover:text-red-700 p-2"
-                        >
-                          <i className="ri-close-line text-xl"></i>
-                        </button>
-                      </div>
-                      
-                      <div className="mt-4 flex justify-between items-center">
-                        <label className="cursor-pointer">
-                          <Button variant="outline" size="sm">
-                            <i className="ri-image-edit-line mr-2"></i>
-                            Trocar Imagem
-                          </Button>
-                          <input
-                            type="file"
-                            className="hidden"
-                            accept="image/*"
-                            onChange={handleImageUpload}
-                          />
-                        </label>
-                        
-                        <button
-                          onClick={executeSearch}
-                          disabled={isSearching}
-                          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-                        >
-                          {isSearching ? (
-                            <>
-                              <div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full mr-2"></div>
-                              Buscando...
-                            </>
-                          ) : (
-                            <>
-                              <i className="ri-search-line mr-2"></i>
-                              Buscar por Imagem
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Source Selection */}
-              <div className="mt-6">
-                <h3 className="text-sm font-medium text-gray-900 mb-3">Marketplaces para Busca</h3>
-                <div className="flex flex-wrap gap-3">
+              {/* Seleção de plataformas */}
+              <div className="mb-6">
+                <label className="block text-sm font-medium text-gray-700 mb-3">
+                  Marketplaces Chineses
+                </label>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   {[
-                    { id: '1688', name: '1688.com', color: 'border-red-200 text-red-700', description: 'Fábrica chinesa direta' },
-                    { id: 'alibaba', name: 'Alibaba', color: 'border-orange-200 text-orange-700', description: 'B2B Global' },
-                    { id: 'madeinchina', name: 'Made-in-China', color: 'border-blue-200 text-blue-700', description: 'Produtos industriais' },
-                    { id: 'yiwugo', name: 'Yiwugo', color: 'border-green-200 text-green-700', description: 'Mercado de Yiwu' }
-                  ].map((source) => (
-                    <label key={source.id} className="flex items-center cursor-pointer group">
+                    { id: 'alibaba', name: 'Alibaba.com', flag: '🇨🇳', desc: 'B2B Global' },
+                    { id: '1688', name: '1688.com', flag: '🏭', desc: 'Fábrica Direta' },
+                    { id: 'made-in-china', name: 'Made-in-China', flag: '🔧', desc: 'Industrial' },
+                    { id: 'yiwugo', name: 'Yiwugo.com', flag: '🛍️', desc: 'Yiwu Market' }
+                  ].map(platform => (
+                    <label key={platform.id} className="flex items-center space-x-3 p-3 border rounded-lg hover:bg-gray-50 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={filters.sources.includes(source.id)}
-                        onChange={(e) => {
+                        checked={filters.platforms.includes(platform.id)}
+                        onChange={e => {
                           if (e.target.checked) {
                             setFilters(prev => ({
                               ...prev,
-                              sources: [...prev.sources, source.id]
+                              platforms: [...prev.platforms, platform.id]
                             }));
                           } else {
                             setFilters(prev => ({
                               ...prev,
-                              sources: prev.sources.filter(s => s !== source.id)
+                              platforms: prev.platforms.filter(p => p !== platform.id)
                             }));
                           }
                         }}
-                        className="mr-3 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                       />
-                      <div className={`px-3 py-2 text-sm border rounded-lg transition-all group-hover:shadow-sm ${source.color}`}>
-                        <div className="font-medium">{source.name}</div>
-                        <div className="text-xs opacity-75">{source.description}</div>
+                      <div className="flex-1">
+                        <div className="flex items-center space-x-2">
+                          <span className="text-lg">{platform.flag}</span>
+                          <span className="font-medium text-gray-900">{platform.name}</span>
+                        </div>
+                        <span className="text-xs text-gray-500">{platform.desc}</span>
                       </div>
                     </label>
                   ))}
                 </div>
               </div>
 
-              {/* Search Progress */}
-              {searchProgress && (
-                <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-                  <div className="flex items-center">
-                    <div className="animate-spin w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full mr-3"></div>
-                    <span className="text-blue-700 text-sm font-medium">{searchProgress}</span>
+              {/* Busca por texto */}
+              <div className="mb-6">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Buscar por Produto
+                </label>
+                <div className="flex space-x-4">
+                  <div className="flex-1">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      placeholder="Digite o nome do produto (ex: smartphone, machinery, clothing)"
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      onKeyPress={e => e.key === 'Enter' && searchProducts()}
+                      disabled={!!searchImage}
+                    />
+                    {searchImage && (
+                      <p className="text-sm text-gray-500 mt-1">
+                        Busca por texto desabilitada quando imagem está selecionada
+                      </p>
+                    )}
                   </div>
+                  <button
+                    onClick={searchProducts}
+                    disabled={isSearching || (!searchQuery.trim() && !searchImage)}
+                    className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isSearching ? (
+                      <>
+                        <i className="ri-loader-4-line animate-spin mr-2"></i>
+                        Buscando...
+                      </>
+                    ) : (
+                      <>
+                        <i className="ri-search-line mr-2"></i>
+                        Buscar Produtos
+                      </>
+                    )}
+                  </button>
                 </div>
-              )}
-            </Card>
+              </div>
 
-            {/* Search Results */}
-            {searchResults.length > 0 && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-semibold text-gray-900">
-                    Produtos Encontrados ({searchResults.length})
-                  </h2>
-                  <div className="flex items-center space-x-4">
-                    <span className="text-sm text-gray-600">
-                      USD/BRL: R$ {usdToBrlRate.toFixed(2)} • 🔄 Tempo Real
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {searchResults.slice(0, 12).map((product, index) => (
-                    <Card key={index} className="overflow-hidden hover:shadow-lg transition-shadow">
-                      <div className="relative">
-                        <img
-                          src={product.images?.[0] || '/placeholder-product.jpg'}
-                          alt={product.title}
-                          className="w-full h-48 object-cover object-top"
+              {/* Busca por imagem */}
+              <div className="mb-6">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Buscar por Imagem
+                </label>
+                <div className="flex space-x-4">
+                  <div className="flex-1">
+                    {!searchImagePreview ? (
+                      <div
+                        onClick={handleImageClick}
+                        className="flex flex-col items-center justify-center w-full h-32 border-2 border-gray-300 border-dashed rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition-colors"
+                      >
+                        <div className="space-y-3 text-center">
+                          <i className="ri-upload-cloud-line text-4xl text-gray-400"></i>
+                          <div>
+                            <p className="text-lg font-medium text-gray-700">Clique para fazer upload de uma imagem</p>
+                            <p className="text-sm text-gray-500">PNG, JPG até 10MB</p>
+                          </div>
+                        </div>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={handleImageUpload}
+                          className="hidden"
                         />
-                        <div className="absolute top-3 left-3">
-                          <span className="px-2 py-1 text-xs rounded-full bg-blue-100 text-blue-700">
-                            {product.source}
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <img 
+                          src={searchImagePreview} 
+                          alt="Preview da imagem para busca" 
+                          className="w-full h-32 object-cover rounded-lg border-2 border-blue-300" 
+                        />
+                        <button
+                          onClick={removeImage}
+                          className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors"
+                          title="Remover imagem"
+                        >
+                          <i className="ri-close-line text-sm"></i>
+                        </button>
+                        <div className="absolute bottom-2 left-2 bg-black bg-opacity-75 text-white px-2 py-1 rounded text-xs">
+                          {searchImage?.name}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-2 space-y-1">
+                  <p className="text-sm text-gray-500">
+                    <i className="ri-information-line mr-1"></i>
+                    Especialmente útil para busca no 1688.com - encontre produtos similares usando uma imagem
+                  </p>
+                  {searchImage && (
+                    <p className="text-sm text-blue-600">
+                      <i className="ri-check-line mr-1"></i>
+                      Imagem carregada! A busca será feita apenas no 1688.com usando busca visual
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Filtros avançados */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Ordenar por
+                  </label>
+                  <select
+                    value={filters.sortBy}
+                    onChange={e => setFilters(prev => ({ ...prev, sortBy: e.target.value as any }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    <option value="relevance">Relevância</option>
+                    <option value="price_low">Menor Preço</option>
+                    <option value="price_high">Maior Preço</option>
+                    <option value="rating">Melhor Avaliação</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Resultados por página
+                  </label>
+                  <select
+                    value={filters.limit}
+                    onChange={e => setFilters(prev => ({ ...prev, limit: parseInt(e.target.value) }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    <option value={10}>10 produtos</option>
+                    <option value={20}>20 produtos</option>
+                    <option value={50}>50 produtos</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Resultados da busca */}
+            {searchResults.length > 0 && (
+              <div className="bg-white rounded-lg shadow-sm border p-6">
+                <h3 className="text-lg font-semibold text-gray-900 mb-4">
+                  Resultados da Busca ({searchResults.length} produtos encontrados)
+                  {searchImage && (
+                    <span className="ml-2 text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+                      <i className="ri-image-line mr-1"></i>
+                      Busca por Imagem
+                    </span>
+                  )}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {searchResults.map(product => (
+                    <div key={product.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
+                      <div className="aspect-square mb-4">
+                        <img src={product.imageUrl} alt={product.title} className="w-full h-full object-cover rounded-lg" />
+                      </div>
+
+                      <div className="space-y-2">
+                        <h4 className="font-medium text-gray-900 line-clamp-2">{product.title}</h4>
+
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="text-lg font-bold text-green-600">{product.price}</span>
+                            {product.minPrice && product.maxPrice && (
+                              <span className="text-sm text-gray-500 ml-2">
+                                ({product.minPrice} - {product.maxPrice})
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+                            {product.platform}
                           </span>
                         </div>
-                        <div className="absolute bottom-3 right-3">
-                          <div className="bg-black bg-opacity-70 text-white px-1 py-1 rounded text-xs">
-                            🔄 Tempo Real
+
+                        <div className="text-sm text-gray-600">
+                          <p>MOQ: {product.moq}</p>
+                          <p className="flex items-center">
+                            {product.supplier}
+                            {product.verified && <i className="ri-verified-badge-fill text-blue-500 ml-1"></i>}
+                          </p>
+                          <p>{product.location}</p>
+                          <div className="flex items-center">
+                            <span className="text-yellow-500">★</span>
+                            <span className="ml-1">{product.rating}</span>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="p-4">
-                        <h3 className="font-semibold text-gray-900 mb-2 line-clamp-2">
-                          {product.title}
-                        </h3>
-                        <p className="text-sm text-gray-600 mb-3 line-clamp-2">
-                          {product.description}
-                        </p>
-
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <div className="space-y-1">
-                              <div className="flex items-center space-x-2">
-                                <span className="text-lg font-bold text-blue-600">
-                                  ${product.price?.min?.toFixed(2) || '0.00'} - ${product.price?.max?.toFixed(2) || '0.00'}
-                                </span>
-                              </div>
-                              <div className="text-sm font-semibold text-green-600">
-                                Est. Brasil: R$ {((product.price?.min || 0) * usdToBrlRate * 2.5).toFixed(2)} - R$ {((product.price?.max || 0) * usdToBrlRate * 2.5).toFixed(2)}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center space-x-2 text-sm">
-                            <span className="text-gray-600 font-medium">{product.supplier?.name || 'N/A'}</span>
-                            <div className="flex items-center">
-                              <i className="ri-star-fill text-yellow-500 mr-1"></i>
-                              <span className="text-gray-700">{product.supplier?.rating || 'N/A'}</span>
-                            </div>
-                          </div>
-
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                // Add product data to form
-                                const firstEmptyProduct = products.find(p => !p.title.trim());
-                                if (firstEmptyProduct) {
-                                  updateProduct(firstEmptyProduct.id, 'title', product.title);
-                                  updateProduct(firstEmptyProduct.id, 'description', product.description);
-                                  updateProduct(firstEmptyProduct.id, 'supplier_url', product.sourceUrl || '');
-                                } else {
-                                  const newProduct: ProductItem = {
-                                    id: Date.now().toString(),
-                                    title: product.title,
-                                    description: product.description,
-                                    quantity: '',
-                                    target_price: '',
-                                    supplier_url: product.sourceUrl || '',
-                                    comments: ''
-                                  };
-                                  setProducts([...products, newProduct]);
-                                }
-                                setActiveTab('request');
-                              }}
-                              className="flex-1"
-                            >
-                              <i className="ri-add-circle-line mr-1"></i>
-                              Solicitar
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => window.open(product.sourceUrl, '_blank')}
-                            >
-                              <i className="ri-external-link-line"></i>
-                            </Button>
-                          </div>
+                        <div className="flex space-x-2 pt-2">
+                          <button
+                            onClick={() => openRequestModal(product)}
+                            className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm whitespace-nowrap"
+                          >
+                            <i className="ri-shopping-cart-line mr-1"></i>
+                            Solicitar
+                          </button>
+                          <a
+                            href={product.productUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm"
+                          >
+                            <i className="ri-external-link-line"></i>
+                          </a>
                         </div>
                       </div>
-                    </Card>
+                    </div>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* Empty Search State */}
-            {searchResults.length === 0 && !isSearching && (
-              <Card className="text-center py-16">
-                <i className="ri-search-2-line text-6xl text-gray-300 mb-4"></i>
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                  Pronto para buscar produtos em tempo real?
-                </h3>
-                <p className="text-gray-600 mb-6">
-                  Dados reais e atualizados direto dos marketplaces chineses
-                </p>
-              </Card>
+            {/* Estado vazio */}
+            {!isSearching && searchResults.length === 0 && (
+              <div className="bg-white rounded-lg shadow-sm border p-12 text-center">
+                <i className="ri-search-line text-6xl text-gray-300 mb-4"></i>
+                <h3 className="text-lg font-medium text-gray-900 mb-2">Busque produtos nos marketplaces chineses</h3>
+                <p className="text-gray-600 mb-4">Digite o nome do produto ou faça upload de uma imagem para encontrar fornecedores</p>
+                <div className="flex justify-center space-x-4 text-sm text-gray-500">
+                  <div className="flex items-center">
+                    <i className="ri-keyboard-line mr-1"></i>
+                    Busca por texto
+                  </div>
+                  <div className="flex items-center">
+                    <i className="ri-image-line mr-1"></i>
+                    Busca por imagem (1688)
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         )}
 
-        {/* Request Form Tab */}
-        {activeTab === 'request' && (
-          <Card>
-            <div className="p-6">
-              <div className="mb-6">
-                <h2 className="text-xl font-semibold text-gray-900 mb-2">Nova Solicitação de Sourcing</h2>
-                <p className="text-gray-600">
-                  Preencha os detalhes dos produtos que você está procurando
-                </p>
-              </div>
+        {/* Modal de solicitação */}
+        {showRequestModal && selectedProduct && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <h3 className="text-xl font-semibold text-gray-900">Solicitar Produto</h3>
+                  <button onClick={() => setShowRequestModal(false)} className="text-gray-400 hover:text-gray-600">
+                    <i className="ri-close-line text-xl"></i>
+                  </button>
+                </div>
 
-              <form onSubmit={onSubmit} className="space-y-6">
-                {/* Request General Info */}
-                <div className="space-y-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
-                  <h3 className="text-lg font-semibold text-blue-900">
-                    <i className="ri-file-text-line mr-2"></i>
-                    Informações Gerais da Solicitação
-                  </h3>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Título da solicitação *
-                    </label>
-                    <input
-                      type="text"
-                      value={requestTitle}
-                      onChange={(e) => setRequestTitle(e.target.value)}
-                      className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      placeholder="Ex: Componentes eletrônicos para linha de produção"
-                      required
-                    />
+                {/* Informações do produto */}
+                <div className="bg-gray-50 rounded-lg p-4 mb-6">
+                  <div className="flex space-x-4">
+                    <img src={selectedProduct.imageUrl} alt={selectedProduct.title} className="w-20 h-20 object-cover rounded-lg" />
+                    <div className="flex-1">
+                      <h4 className="font-medium text-gray-900">{selectedProduct.title}</h4>
+                      <p className="text-sm text-gray-600">{selectedProduct.supplier}</p>
+                      <p className="text-sm text-gray-600">{selectedProduct.location}</p>
+                      <p className="text-lg font-bold text-green-600 mt-1">{selectedProduct.price}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Formulário */}
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Quantidade Desejada *
+                      </label>
+                      <input
+                        type="number"
+                        value={requestForm.quantity}
+                        onChange={e => setRequestForm(prev => ({ ...prev, quantity: e.target.value }))}
+                        placeholder="Ex: 1000"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Preço-Alvo (USD) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={requestForm.targetPrice}
+                        onChange={e => setRequestForm(prev => ({ ...prev, targetPrice: e.target.value }))}
+                        placeholder="Ex: 85.00"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        required
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Comentários gerais
+                      Comentários e Especificações
                     </label>
                     <textarea
-                      value={requestComments}
-                      onChange={(e) => setRequestComments(e.target.value)}
-                      rows={3}
-                      className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                      placeholder="Informações adicionais sobre a solicitação, urgência, preferências gerais..."
+                      value={requestForm.comments}
+                      onChange={e => setRequestForm(prev => ({ ...prev, comments: e.target.value }))}
+                      rows={4}
+                      placeholder="Descreva especificações adicionais, requisitos de qualidade, prazo de entrega, etc."
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
                   </div>
-                </div>
 
-                {/* Products Section */}
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-lg font-semibold text-gray-900">
-                      <i className="ri-shopping-bag-line mr-2"></i>
-                      Produtos Solicitados ({products.length})
-                    </h3>
-                    <Button
-                      type="button"
-                      onClick={addProduct}
-                      variant="outline"
-                      size="sm"
-                    >
-                      <i className="ri-add-line mr-2"></i>
-                      Adicionar Produto
-                    </Button>
-                  </div>
-
-                  {products.map((product, index) => (
-                    <div key={product.id} className="border border-gray-200 rounded-lg p-6 bg-white relative">
-                      {products.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeProduct(product.id)}
-                          className="absolute top-4 right-4 text-red-500 hover:text-red-700 p-1"
-                        >
-                          <i className="ri-close-line text-xl"></i>
-                        </button>
-                      )}
-
-                      <div className="mb-4">
-                        <h4 className="text-md font-semibold text-gray-800 flex items-center">
-                          <span className="w-6 h-6 bg-blue-600 text-white rounded-full text-xs flex items-center justify-center mr-2">
-                            {index + 1}
-                          </span>
-                          Produto {index + 1}
-                        </h4>
-                      </div>
-
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Product Info */}
-                        <div className="space-y-4">
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                              Nome do produto *
-                            </label>
-                            <input
-                              type="text"
-                              value={product.title}
-                              onChange={(e) => updateProduct(product.id, 'title', e.target.value)}
-                              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                              placeholder="Ex: Parafusos de aço inoxidável M8"
-                              required
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                              Descrição detalhada *
-                            </label>
-                            <textarea
-                              value={product.description}
-                              onChange={(e) => updateProduct(product.id, 'description', e.target.value)}
-                              rows={3}
-                              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                              placeholder="Especificações técnicas, materiais, certificações..."
-                              required
-                            />
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Quantidade *
-                              </label>
-                              <input
-                                type="number"
-                                value={product.quantity}
-                                onChange={(e) => updateProduct(product.id, 'quantity', e.target.value)}
-                                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                placeholder="1000"
-                                min="1"
-                                required
-                              />
-                            </div>
-
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Preço-alvo (USD)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={product.target_price}
-                                onChange={(e) => updateProduct(product.id, 'target_price', e.target.value)}
-                                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                placeholder="25.50"
-                                min="0"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Additional Info */}
-                        <div className="space-y-4">
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                              Link do fornecedor (opcional)
-                            </label>
-                            <input
-                              type="url"
-                              value={product.supplier_url}
-                              onChange={(e) => updateProduct(product.id, 'supplier_url', e.target.value)}
-                              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                              placeholder="https://exemplo.com/produto"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                              Comentários específicos
-                            </label>
-                            <textarea
-                              value={product.comments}
-                              onChange={(e) => updateProduct(product.id, 'comments', e.target.value)}
-                              rows={3}
-                              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                              placeholder="Observações específicas para este produto..."
-                            />
-                          </div>
-
-                          {/* Product Summary */}
-                          {product.quantity && product.target_price && (
-                            <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
-                              <p className="text-sm text-green-700">
-                                <i className="ri-calculator-line mr-1"></i>
-                                Valor estimado: <strong>
-                                  ${((parseFloat(product.target_price) || 0) * (parseInt(product.quantity) || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                                </strong>
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  {/* Total Summary */}
-                  {products.some(p => p.quantity && p.target_price) && (
-                    <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-lg font-semibold text-blue-900">
-                          <i className="ri-calculator-line mr-2"></i>
-                          Resumo da Solicitação
-                        </h4>
-                      </div>
-                      <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-                        <div className="text-center">
-                          <p className="text-blue-600 font-medium">Total de Produtos</p>
-                          <p className="text-2xl font-bold text-blue-900">{products.length}</p>
-                        </div>
-                        <div className="text-center">
-                          <p className="text-blue-600 font-medium">Quantidade Total</p>
-                          <p className="text-2xl font-bold text-blue-900">
-                            {products.reduce((sum, p) => sum + (parseInt(p.quantity) || 0), 0).toLocaleString()}
-                          </p>
-                        </div>
-                        <div className="text-center">
-                          <p className="text-blue-600 font-medium">Valor Estimado Total</p>
-                          <p className="text-2xl font-bold text-blue-900">
-                            ${products.reduce((sum, p) => {
-                              const price = parseFloat(p.target_price) || 0;
-                              const qty = parseInt(p.quantity) || 0;
-                              return sum + (price * qty);
-                            }, 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Upload de Arquivos */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Anexos Gerais (opcional)
-                  </label>
-                  <div
-                    className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
-                      dragActive 
-                        ? 'border-blue-500 bg-blue-50' 
-                        : 'border-gray-300 hover:border-gray-400'
-                    }`}
-                    onDragEnter={handleDrag}
-                    onDragLeave={handleDrag}
-                    onDragOver={handleDrag}
-                    onDrop={handleDrop}
-                  >
-                    <i className="ri-upload-cloud-2-line text-3xl text-gray-400 mb-2"></i>
-                    <p className="text-sm text-gray-600 mb-2">
-                      Arraste arquivos aqui ou <span 
-                        className="text-blue-500 cursor-pointer"
-                        onClick={() => document.getElementById('file-upload-input')?.click()}
-                      >clique para selecionar</span>
-                    </p>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Anexos (Opcional)
+                    </label>
                     <input
-                      id="file-upload-input"
                       type="file"
                       multiple
-                      onChange={handleFileInput}
-                      accept="image/*,.pdf,.doc,.docx"
-                      className="hidden"
+                      onChange={handleAttachmentUpload}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
-                  </div>
-
-                  {files.length > 0 && (
-                    <div className="mt-4 space-y-2">
-                      {files.map((file, index) => (
-                        <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                          <div className="flex items-center space-x-3">
-                            <i className="ri-file-line text-gray-500"></i>
-                            <div>
-                              <p className="text-sm font-medium text-gray-900">{file.name}</p>
-                              <p className="text-xs text-gray-500">{formatFileSize(file.size)}</p>
-                            </div>
+                    {requestForm.attachments.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {requestForm.attachments.map((file, index) => (
+                          <div key={index} className="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
+                            <span className="text-sm text-gray-700">{file.name}</span>
+                            <button onClick={() => removeAttachment(index)} className="text-red-500 hover:text-red-700">
+                              <i className="ri-close-line"></i>
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => removeFile(index)}
-                            className="text-red-500 hover:text-red-700"
-                          >
-                            <i className="ri-close-line"></i>
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Submit Button */}
-                <div className="pt-6 border-t">
-                  <button
-                    type="submit"
-                    disabled={!isFormValid || loading}
-                    className={`w-full py-4 px-6 rounded-lg font-semibold text-white transition-all ${
-                      !isFormValid || loading
-                        ? 'bg-gray-400 cursor-not-allowed'
-                        : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700'
-                    } whitespace-nowrap`}
-                  >
-                    {loading ? (
-                      <div className="flex items-center justify-center space-x-2">
-                        <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                        <span>Enviando solicitação...</span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-center space-x-2">
-                        <i className="ri-send-plane-line"></i>
-                        <span>Enviar Solicitação ({products.length} produto{products.length !== 1 ? 's' : ''})</span>
+                        ))}
                       </div>
                     )}
-                  </button>
-                  
-                  {!isFormValid && (
-                    <p className="text-sm text-red-500 mt-2 text-center">
-                      Preencha os campos obrigatórios para continuar
-                    </p>
-                  )}
+                  </div>
                 </div>
-              </form>
-            </div>
-          </Card>
-        )}
 
-        {/* Orders Tab - Now redirects to tracking page */}
-        {activeTab === 'orders' && (
-          <div className="text-center py-12">
-            <div className="animate-spin w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full mx-auto mb-4"></div>
-            <p className="text-gray-600">Redirecionando para painel de acompanhamento...</p>
+                {/* Botões */}
+                <div className="flex space-x-4 mt-6">
+                  <button
+                    onClick={() => setShowRequestModal(false)}
+                    className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 whitespace-nowrap"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    onClick={submitRequest}
+                    className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 whitespace-nowrap"
+                  >
+                    <i className="ri-send-plane-line mr-2"></i>
+                    Enviar Solicitação
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>

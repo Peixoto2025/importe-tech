@@ -1,26 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
-
-interface CompanyInfo {
-  name?: string
-  description?: string
-  email?: string
-  phone?: string
-  address?: string
-  certifications?: string[]
-  socialMedia?: {
-    linkedin?: string
-    facebook?: string
-    instagram?: string
-  }
-  products?: string[]
-  established?: string
-  employees?: string
 }
 
 serve(async (req) => {
@@ -29,136 +11,208 @@ serve(async (req) => {
   }
 
   try {
-    const { url, supplierId } = await req.json()
-    
+    const { url, marketplace = 'website', extractionType = 'dados', includeProducts = false, maxProducts = 10 } = await req.json()
+
     if (!url) {
-      throw new Error('URL é obrigatória')
+      return new Response(
+        JSON.stringify({ success: false, error: 'URL_REQUIRED', message: 'URL é obrigatória' }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
     }
 
-    // Buscar conteúdo da página
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-      }
-    })
-    
+    // Validação rápida de URL
+    try {
+      new URL(url)
+    } catch {
+      return new Response(
+        JSON.stringify({ success: false, error: 'INVALID_URL', message: 'URL inválida' }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    console.log(`Extração ultra-rápida: ${url}`)
+
+    // Timeout reduzido para 3 segundos
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 3000)
+
+    let response: Response
+    try {
+      response = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; FastBot/1.0)'
+        }
+      })
+      clearTimeout(timeoutId)
+    } catch (error) {
+      clearTimeout(timeoutId)
+      return new Response(
+        JSON.stringify({ success: false, error: 'TIMEOUT', message: 'Site muito lento (3s)' }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     if (!response.ok) {
-      throw new Error(`Erro ao acessar o site: ${response.status}`)
+      return new Response(
+        JSON.stringify({ success: false, error: 'HTTP_ERROR', message: `Erro ${response.status}` }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
     }
 
     const html = await response.text()
     
-    // Análise básica do HTML para extrair informações
-    const companyInfo: CompanyInfo = {}
-    
-    // Extrair título da página
-    const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i)
+    if (html.length < 200) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'EMPTY_PAGE', message: 'Página vazia' }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // Extração super otimizada - apenas dados essenciais
+    const extractedData: any = {}
+
+    // Nome da empresa - busca ultra-rápida
+    const titleMatch = html.match(/<title[^>]*>([^<]+)/i)
     if (titleMatch) {
-      companyInfo.name = titleMatch[1].trim()
-    }
-    
-    // Extrair descrição meta
-    const descMatch = html.match(/<meta\s+name=["']description["']\s+content=["']([^"']+)["']/i)
-    if (descMatch) {
-      companyInfo.description = descMatch[1].trim()
-    }
-    
-    // Buscar emails
-    const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g
-    const emails = html.match(emailRegex)
-    if (emails && emails.length > 0) {
-      companyInfo.email = emails[0]
-    }
-    
-    // Buscar telefones
-    const phoneRegex = /(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)(?:\d{4,5}[-\s]?\d{4})/g
-    const phones = html.match(phoneRegex)
-    if (phones && phones.length > 0) {
-      companyInfo.phone = phones[0]
-    }
-    
-    // Buscar LinkedIn
-    const linkedinMatch = html.match(/linkedin\.com\/(?:company\/|in\/)[a-zA-Z0-9-]+/i)
-    if (linkedinMatch) {
-      companyInfo.socialMedia = { 
-        ...companyInfo.socialMedia, 
-        linkedin: `https://${linkedinMatch[0]}` 
+      let name = titleMatch[1].split('-')[0].split('|')[0].trim()
+      if (name.length > 3 && name.length < 100) {
+        extractedData.name = name
       }
     }
-    
-    // Buscar certificações comuns
-    const certificationKeywords = [
-      'ISO 9001', 'ISO 14001', 'ISO 45001', 'OHSAS 18001',
-      'INMETRO', 'CE', 'FDA', 'GMP', 'ANVISA', 'HACCP'
-    ]
-    
-    const foundCertifications = certificationKeywords.filter(cert => 
-      html.toLowerCase().includes(cert.toLowerCase())
-    )
-    
-    if (foundCertifications.length > 0) {
-      companyInfo.certifications = foundCertifications
-    }
-    
-    // Buscar palavras-chave de produtos
-    const productKeywords = [
-      'manufacturing', 'fabricação', 'produção', 'exportação',
-      'importação', 'distribuição', 'atacado', 'varejo'
-    ]
-    
-    const foundProducts = productKeywords.filter(product => 
-      html.toLowerCase().includes(product.toLowerCase())
-    )
-    
-    if (foundProducts.length > 0) {
-      companyInfo.products = foundProducts
+
+    // Email - regex super otimizada
+    const emailMatch = html.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,4})/i)
+    if (emailMatch && !emailMatch[1].includes('example') && !emailMatch[1].includes('noreply')) {
+      extractedData.email = emailMatch[1]
     }
 
-    // Se temos um supplierId, atualizar no banco
-    if (supplierId) {
-      const authHeader = req.headers.get('Authorization')!
-      const supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-        { global: { headers: { Authorization: authHeader } } }
-      )
-
-      const updateData: any = {}
-      if (companyInfo.name) updateData.company = companyInfo.name
-      if (companyInfo.description) updateData.description = companyInfo.description
-      if (companyInfo.email) updateData.email = companyInfo.email
-      if (companyInfo.phone) updateData.phone = companyInfo.phone
-      if (companyInfo.certifications) updateData.certifications = companyInfo.certifications
-      
-      await supabaseClient
-        .from('suppliers')
-        .update(updateData)
-        .eq('id', supplierId)
+    // Telefone - apenas padrões mais comuns
+    const phoneMatch = html.match(/\+86[\s-]?1[3-9]\d{9}|\+55[\s-]?\d{2}[\s-]?\d{4,5}[\s-]?\d{4}/i)
+    if (phoneMatch) {
+      extractedData.phone = phoneMatch[0]
     }
+
+    // Descrição - meta description apenas
+    const descMatch = html.match(/<meta[^>]*name="description"[^>]*content="([^"]+)"/i)
+    if (descMatch && descMatch[1].length > 20) {
+      extractedData.description = descMatch[1].substring(0, 200)
+    }
+
+    // País - detecção instantânea
+    const lowerHtml = html.toLowerCase()
+    if (lowerHtml.includes('china') || lowerHtml.includes('中国')) {
+      extractedData.country = 'China'
+    } else if (lowerHtml.includes('brasil') || lowerHtml.includes('brazil')) {
+      extractedData.country = 'Brasil'
+    }
+
+    // Cidade chinesa - apenas principais
+    const cityMatch = html.match(/(Shenzhen|Guangzhou|Shanghai|Beijing|Ningbo|Yiwu)/i)
+    if (cityMatch) {
+      extractedData.city = cityMatch[1]
+    }
+
+    // Certificações - busca ultra-rápida
+    const certs = []
+    if (lowerHtml.includes('iso')) certs.push('ISO 9001')
+    if (lowerHtml.includes('ce ') || lowerHtml.includes('ce,')) certs.push('CE')
+    if (lowerHtml.includes('fda')) certs.push('FDA')
+    if (certs.length > 0) extractedData.certifications = certs
+
+    // LinkedIn - busca rápida
+    const linkedinMatch = html.match(/linkedin\.com\/company\/([^"'\s<>]+)/i)
+    if (linkedinMatch) {
+      extractedData.linkedin = `https://linkedin.com/company/${linkedinMatch[1]}`
+    }
+
+    // WhatsApp - busca rápida
+    const whatsappMatch = html.match(/wa\.me\/(\d+)/i)
+    if (whatsappMatch) {
+      extractedData.whatsapp = `https://wa.me/${whatsappMatch[1]}`
+    }
+
+    // Produtos - apenas se solicitado e extração ultra-rápida
+    if (includeProducts && extractionType !== 'dados') {
+      const products = extractProductsUltraFast(html, maxProducts)
+      if (products.length > 0) {
+        extractedData.products = products
+      }
+    }
+
+    const fieldsCount = Object.keys(extractedData).length
+
+    console.log(`Extração concluída em <3s: ${fieldsCount} campos`)
 
     return new Response(
       JSON.stringify({ 
         success: true, 
-        data: companyInfo,
-        extractedFields: Object.keys(companyInfo).length
+        data: extractedData,
+        extractionType,
+        marketplace,
+        extractedFields: fieldsCount
       }),
-      { 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 200 
-      }
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
 
   } catch (error) {
-    console.error('Erro na extração:', error)
+    console.error('Erro:', error)
     return new Response(
       JSON.stringify({ 
         success: false, 
-        error: error.message 
+        error: 'EXTRACTION_ERROR', 
+        message: 'Erro na extração' 
       }),
-      { 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 400 
-      }
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   }
 })
+
+// Extração ultra-rápida de produtos
+function extractProductsUltraFast(html: string, maxProducts: number): any[] {
+  const products: any[] = []
+  
+  try {
+    // Busca super rápida por títulos
+    const matches = html.match(/<h[2-4][^>]*>([^<]{10,60})</gi) || []
+    
+    for (let i = 0; i < Math.min(matches.length, maxProducts); i++) {
+      const title = matches[i].replace(/<[^>]+>/g, '').trim()
+      
+      // Filtro rápido
+      if (title.length > 10 && title.length < 60 && 
+          !title.includes('About') && !title.includes('Contact')) {
+        
+        products.push({
+          name: title,
+          price: '',
+          image: '',
+          url: '',
+          moq: ''
+        })
+      }
+    }
+    
+    // Fallback rápido se não encontrou
+    if (products.length === 0) {
+      const altMatches = html.match(/title="([^"]{15,50})"/gi) || []
+      for (let i = 0; i < Math.min(altMatches.length, maxProducts); i++) {
+        const title = altMatches[i].replace(/title="/gi, '').replace(/"/g, '').trim()
+        if (title.length > 15) {
+          products.push({
+            name: title,
+            price: '',
+            image: '',
+            url: '',
+            moq: ''
+          })
+        }
+      }
+    }
+    
+  } catch (error) {
+    console.error('Erro produtos:', error)
+  }
+  
+  return products.slice(0, maxProducts)
+}

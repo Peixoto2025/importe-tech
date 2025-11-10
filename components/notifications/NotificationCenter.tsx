@@ -1,185 +1,209 @@
-
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ApiClient } from '@/lib/api-client';
+import { supabase } from '@/lib/supabase-client';
 
 interface Notification {
   id: string;
-  title: string;
-  message: string;
   type: string;
-  read: boolean;
+  title: string;
+  body: string;
+  metadata?: any;
+  read_at: string | null;
   created_at: string;
-  rfq_id?: string;
+  user_notification_id: string;
 }
 
 interface NotificationCenterProps {
   isOpen: boolean;
   onClose: () => void;
+  onUnreadCountChange?: (count: number) => void;
 }
 
-export default function NotificationCenter({ isOpen, onClose }: NotificationCenterProps) {
+export default function NotificationCenter({ isOpen, onClose, onUnreadCountChange }: NotificationCenterProps) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
-    if (isOpen) {
+    const getUser = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      setUser(user);
+    };
+    getUser();
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && user) {
       loadNotifications();
     }
-  }, [isOpen]);
+  }, [isOpen, user]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    // Subscription para novas notificações em tempo real
+    const channel = supabase
+      .channel('user_notifications')
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'user_notifications',
+        filter: `user_id=eq.${user.id}`
+      }, (payload) => {
+        loadNotifications(); // Recarregar lista quando nova notificação chegar
+      })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'user_notifications',
+        filter: `user_id=eq.${user.id}`
+      }, (payload) => {
+        loadNotifications(); // Recarregar quando status mudar
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
 
   const loadNotifications = async () => {
+    if (!user?.id) return;
+    
     try {
       setLoading(true);
       
-      // SIMULAÇÃO DE DADOS PARA DEMONSTRAÇÃO
-      const mockNotifications: Notification[] = [
-        {
-          id: '1',
-          title: 'Nova resposta de fornecedor',
-          message: 'Shenzhen Tech respondeu sua solicitação de smartphones',
-          type: 'rfq_response',
-          read: false,
-          created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-          rfq_id: 'RFQ-001'
-        },
-        {
-          id: '2',
-          title: 'Fornecedor verificado',
-          message: 'Beijing Electronics foi aprovado e verificado',
-          type: 'supplier_new',
-          read: false,
-          created_at: new Date(Date.now() - 30 * 60 * 1000).toISOString()
-        },
-        {
-          id: '3',
-          title: 'Relatório disponível',
-          message: 'Relatório mensal de análises foi gerado',
-          type: 'system',
-          read: true,
-          created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
-        },
-        {
-          id: '4',
-          title: 'RFQ expirada',
-          message: 'Solicitação RFQ-025 expirou sem respostas',
-          type: 'rfq_expired',
-          read: true,
-          created_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+      const { data: session } = await supabase.auth.getSession();
+      if (!session.session?.access_token) return;
+
+      const response = await fetch('/api/notifications', {
+        headers: {
+          'Authorization': `Bearer ${session.session.access_token}`,
+          'Content-Type': 'application/json'
         }
-      ];
-      
-      setNotifications(mockNotifications);
-      
-      // Tentar carregar dados reais se disponível
-      try {
-        const apiClient = new ApiClient();
-        const data = await apiClient.getNotifications();
-        if (data && data.length > 0) {
-          setNotifications(data);
-        }
-      } catch (realDataError) {
-        // Continuar com dados simulados se API não estiver disponível
-        console.log('Usando dados simulados para notificações');
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setNotifications(data);
+        
+        // Atualizar contagem de não lidas
+        const unreadCount = data.filter((n: Notification) => !n.read_at).length;
+        onUnreadCountChange?.(unreadCount);
+      } else {
+        console.error('Erro ao carregar notificações:', response.statusText);
+        // Fallback com dados mock para demonstração
+        setMockNotifications();
       }
-      
     } catch (error) {
       console.error('Erro ao carregar notificações:', error);
-      
-      // Fallback com dados básicos
-      setNotifications([
-        {
-          id: 'fallback-1',
-          title: 'Sistema Online',
-          message: 'Sistema de notificações funcionando',
-          type: 'system',
-          read: false,
-          created_at: new Date().toISOString()
-        }
-      ]);
+      setMockNotifications();
     } finally {
       setLoading(false);
     }
   };
 
+  const setMockNotifications = () => {
+    const mockData: Notification[] = [
+      {
+        id: '1',
+        type: 'rfq',
+        title: 'Nova resposta de fornecedor',
+        body: 'Shenzhen Tech respondeu sua solicitação de smartphones',
+        metadata: { rfq_id: 'RFQ-001' },
+        read_at: null,
+        created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        user_notification_id: 'un1'
+      },
+      {
+        id: '2',
+        type: 'system',
+        title: 'Sistema atualizado',
+        body: 'Novas funcionalidades de notificação foram adicionadas',
+        metadata: { version: '2.1.0' },
+        read_at: null,
+        created_at: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+        user_notification_id: 'un2'
+      },
+      {
+        id: '3',
+        type: 'document',
+        title: 'Novo documento recebido',
+        body: 'Fatura #INV-001 foi adicionada à sua conta',
+        metadata: { document_id: 'DOC-001' },
+        read_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        user_notification_id: 'un3'
+      }
+    ];
+    
+    setNotifications(mockData);
+    const unreadCount = mockData.filter(n => !n.read_at).length;
+    onUnreadCountChange?.(unreadCount);
+  };
+
   const markAsRead = async (notificationId: string) => {
     try {
-      const apiClient = new ApiClient();
-      await apiClient.markNotificationAsRead(notificationId);
-      setNotifications(prev => 
-        prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
-      );
+      const { data: session } = await supabase.auth.getSession();
+      if (!session.session?.access_token) return;
+
+      const response = await fetch(`/api/notifications/${notificationId}/read`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${session.session.access_token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+
+      if (response.ok) {
+        // Atualizar localmente
+        setNotifications(prev => 
+          prev.map(n => n.id === notificationId ? { ...n, read_at: new Date().toISOString() } : n)
+        );
+        
+        // Atualizar contagem
+        const unreadCount = notifications.filter(n => n.id !== notificationId && !n.read_at).length;
+        onUnreadCountChange?.(unreadCount);
+      } else {
+        console.error('Erro ao marcar como lida');
+      }
     } catch (error) {
-      // Marcar como lida localmente mesmo se API falhar
-      setNotifications(prev => 
-        prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
-      );
       console.error('Erro ao marcar como lida:', error);
     }
   };
 
   const markAllAsRead = async () => {
     try {
-      // Marcar todas as não lidas como lidas
-      const unreadIds = notifications.filter(n => !n.read).map(n => n.id);
-      const apiClient = new ApiClient();
+      const unreadNotifications = notifications.filter(n => !n.read_at);
       
-      for (const id of unreadIds) {
-        try {
-          await apiClient.markNotificationAsRead(id);
-        } catch (error) {
-          console.error(`Erro ao marcar notificação ${id} como lida:`, error);
-        }
+      for (const notification of unreadNotifications) {
+        await markAsRead(notification.id);
       }
-      
-      setNotifications(prev => 
-        prev.map(n => ({ ...n, read: true }))
-      );
     } catch (error) {
-      // Marcar todas como lidas localmente mesmo se API falhar
-      setNotifications(prev => 
-        prev.map(n => ({ ...n, read: true }))
-      );
       console.error('Erro ao marcar todas como lidas:', error);
     }
   };
 
   const getNotificationIcon = (type: string) => {
     switch (type) {
-      case 'rfq_response':
-        return 'ri-mail-line';
-      case 'supplier_new':
-        return 'ri-building-line';
-      case 'system':
-        return 'ri-settings-line';
-      case 'rfq_expired':
-        return 'ri-time-line';
-      case 'payment':
-        return 'ri-money-dollar-line';
-      case 'document':
-        return 'ri-file-line';
-      default:
-        return 'ri-notification-line';
+      case 'rfq': return 'ri-mail-line';
+      case 'system': return 'ri-settings-line';
+      case 'document': return 'ri-file-line';
+      case 'chat': return 'ri-chat-3-line';
+      case 'payment': return 'ri-money-dollar-line';
+      default: return 'ri-notification-line';
     }
   };
 
   const getNotificationColor = (type: string) => {
     switch (type) {
-      case 'rfq_response':
-        return 'text-blue-600';
-      case 'supplier_new':
-        return 'text-green-600';
-      case 'system':
-        return 'text-gray-600';
-      case 'rfq_expired':
-        return 'text-orange-600';
-      case 'payment':
-        return 'text-purple-600';
-      case 'document':
-        return 'text-indigo-600';
-      default:
-        return 'text-gray-600';
+      case 'rfq': return 'text-blue-600';
+      case 'system': return 'text-gray-600';
+      case 'document': return 'text-indigo-600';
+      case 'chat': return 'text-green-600';
+      case 'payment': return 'text-purple-600';
+      default: return 'text-gray-600';
     }
   };
 
@@ -204,18 +228,19 @@ export default function NotificationCenter({ isOpen, onClose }: NotificationCent
   };
 
   const handleNotificationClick = (notification: Notification) => {
-    if (!notification.read) {
+    if (!notification.read_at) {
       markAsRead(notification.id);
     }
     
-    // Redirecionar para página relacionada se necessário
-    if (notification.rfq_id) {
-      // Simular redirecionamento
-      console.log(`Redirecionando para RFQ: ${notification.rfq_id}`);
+    // Redirecionar baseado no tipo
+    if (notification.metadata?.rfq_id) {
+      window.location.href = `/admin/requests`;
+    } else if (notification.metadata?.document_id) {
+      window.location.href = `/documents`;
     }
   };
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = notifications.filter(n => !n.read_at).length;
 
   if (!isOpen) return null;
 
@@ -270,42 +295,42 @@ export default function NotificationCenter({ isOpen, onClose }: NotificationCent
                 <div
                   key={notification.id}
                   className={`p-4 hover:bg-gray-50 cursor-pointer transition-colors ${
-                    !notification.read ? 'bg-blue-50 border-l-4 border-blue-500' : ''
+                    !notification.read_at ? 'bg-blue-50 border-l-4 border-blue-500' : ''
                   }`}
                   onClick={() => handleNotificationClick(notification)}
                 >
                   <div className="flex items-start space-x-3">
                     <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${
-                      !notification.read ? 'bg-blue-100' : 'bg-gray-100'
+                      !notification.read_at ? 'bg-blue-100' : 'bg-gray-100'
                     }`}>
                       <i className={`${getNotificationIcon(notification.type)} text-sm ${
-                        !notification.read ? getNotificationColor(notification.type) : 'text-gray-600'
+                        !notification.read_at ? getNotificationColor(notification.type) : 'text-gray-600'
                       }`}></i>
                     </div>
                     
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
                         <h4 className={`text-sm font-medium ${
-                          !notification.read ? 'text-gray-900' : 'text-gray-700'
+                          !notification.read_at ? 'text-gray-900' : 'text-gray-700'
                         }`}>
                           {notification.title}
                         </h4>
-                        {!notification.read && (
+                        {!notification.read_at && (
                           <div className="w-2 h-2 bg-blue-500 rounded-full flex-shrink-0"></div>
                         )}
                       </div>
                       
                       <p className="text-sm text-gray-600 mt-1">
-                        {notification.message}
+                        {notification.body}
                       </p>
                       
                       <div className="flex items-center justify-between mt-2">
                         <p className="text-xs text-gray-400">
                           {formatDate(notification.created_at)}
                         </p>
-                        {notification.rfq_id && (
+                        {notification.metadata?.rfq_id && (
                           <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">
-                            {notification.rfq_id}
+                            {notification.metadata.rfq_id}
                           </span>
                         )}
                       </div>

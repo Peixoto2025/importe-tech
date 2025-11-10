@@ -11,22 +11,22 @@ export default function AdminLayoutClient({ children }: { children: React.ReactN
   const pathname = usePathname();
 
   const menuItems = [
-    { href: '/admin', icon: 'ri-dashboard-line', label: 'Dashboard Admin' },
+    { href: '/admin', icon: 'ri-dashboard-line', label: 'Dashboard' },
     
     // Gestão de Clientes
     { href: '/admin/clients', icon: 'ri-building-line', label: 'Clientes', section: 'clients' },
     { href: '/admin/client-management', icon: 'ri-user-settings-line', label: 'Gestão de Clientes' },
     
     // Funcionalidades do Cliente com Poder Admin
-    { href: '/admin/calculadora', icon: 'ri-calculator-line', label: 'Calculadora (Admin)', section: 'client-functions' },
-    { href: '/admin/sourcing', icon: 'ri-shopping-bag-line', label: 'Sourcing (Admin)' },
-    { href: '/admin/requests', icon: 'ri-file-list-3-line', label: 'Solicitações (Admin)' },
-    { href: '/admin/tracking', icon: 'ri-truck-line', label: 'Tracking (Admin)' },
-    { href: '/admin/financeiro', icon: 'ri-money-dollar-circle-line', label: 'Financeiro (Admin)' },
-    { href: '/admin/currency-onboarding', icon: 'ri-exchange-dollar-line', label: 'Câmbio (Admin)' },
-    { href: '/admin/documents', icon: 'ri-file-text-line', label: 'Documentos (Admin)' },
+    { href: '/admin/calculadora', icon: 'ri-calculator-line', label: 'Calculadora', section: 'client-functions' },
+    { href: '/admin/sourcing', icon: 'ri-shopping-bag-line', label: 'Sourcing' },
+    { href: '/admin/requests', icon: 'ri-file-list-3-line', label: 'Solicitações' },
+    { href: '/admin/tracking', icon: 'ri-truck-line', label: 'Tracking' },
+    { href: '/admin/financeiro', icon: 'ri-money-dollar-circle-line', label: 'Financeiro' },
+    { href: '/admin/currency-onboarding', icon: 'ri-exchange-dollar-line', label: 'Câmbio' },
+    { href: '/admin/documents', icon: 'ri-file-text-line', label: 'Documentos' },
     { href: '/admin/chat-consultores', icon: 'ri-message-3-line', label: 'Chat Consultores' },
-    { href: '/admin/chat-ia', icon: 'ri-robot-line', label: 'Chat IA (Admin)' },
+    { href: '/admin/chat-ia', icon: 'ri-robot-line', label: 'Chat IA' },
     
     // Relatórios e Analytics
     { href: '/admin/analytics', icon: 'ri-bar-chart-line', label: 'Analytics Avançado', section: 'analytics' },

@@ -13,7 +13,7 @@ interface UnifiedUploadProps {
   onDataExtracted?: (data: any) => void;
   form?: any;
   setForm?: (data: any) => void;
-  maxSize?: number; // em MB
+  maxSize?: number;
   acceptedTypes?: string[];
 }
 
@@ -32,8 +32,8 @@ export default function UnifiedUpload({
   const [message, setMessage] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<string[]>([]);
+  const [processingStep, setProcessingStep] = useState('');
 
-  // Configurações por tipo
   const getTypeConfig = () => {
     switch (type) {
       case 'invoice':
@@ -42,7 +42,7 @@ export default function UnifiedUpload({
           description: 'Envie sua invoice ou proforma para extração automática de dados',
           acceptedTypes: acceptedTypes || ['.pdf', '.docx', '.xlsx', '.xls', '.txt'],
           maxSize: maxSize || 10,
-          features: ['NCM/HS Code', 'Preço Unitário', 'Quantidade', 'Peso/Volume']
+          features: ['NCM/HS Code', 'Preço Unitário', 'Quantidade', 'Peso/Volume', 'Fornecedor', 'País de Origem']
         };
       case 'spreadsheet':
         return {
@@ -66,18 +66,21 @@ export default function UnifiedUpload({
   const config = getTypeConfig();
 
   const validateFile = (file: File): string | null => {
-    // Validar tamanho
     if (file.size > config.maxSize * 1024 * 1024) {
       return `Arquivo muito grande. Máximo ${config.maxSize}MB permitido.`;
     }
 
-    // Validar tipo
     const fileExtension = '.' + file.name.toLowerCase().split('.').pop();
     if (!config.acceptedTypes.includes(fileExtension)) {
       return `Tipo de arquivo não permitido. Use: ${config.acceptedTypes.join(', ')}`;
     }
 
     return null;
+  };
+
+  const updateProgress = (step: string, progress: number) => {
+    setProcessingStep(step);
+    setUploadProgress(progress);
   };
 
   const handleFileUpload = async (files: FileList | null) => {
@@ -94,103 +97,167 @@ export default function UnifiedUpload({
     setUploading(true);
     setMessage('');
     setUploadProgress(0);
+    setProcessingStep('Preparando upload...');
 
     try {
-      // Simular progresso realista
-      const progressInterval = setInterval(() => {
-        setUploadProgress(prev => {
-          if (prev < 30) return prev + 5;
-          if (prev < 60) return prev + 3;
-          if (prev < 90) return prev + 2;
-          return prev;
-        });
-      }, 150);
-
       if (type === 'invoice') {
-        // Processar invoice para extração de dados
-        await processInvoice(file, progressInterval);
+        await processInvoiceWithSmartExtraction(file);
       } else if (type === 'spreadsheet') {
-        // Processar planilha
-        await processSpreadsheet(file, progressInterval);
+        await processSpreadsheet(file);
       } else {
-        // Upload padrão de documento
-        await processDocument(file, progressInterval);
+        await processDocument(file);
       }
-
     } catch (error: any) {
       setMessage(`❌ Erro: ${error.message || error}`);
       setUploadProgress(0);
+      setProcessingStep('');
     } finally {
       setUploading(false);
     }
   };
 
-  const processInvoice = async (file: File, progressInterval: NodeJS.Timeout) => {
+  const processInvoiceWithSmartExtraction = async (file: File) => {
+    updateProgress('Enviando arquivo...', 10);
+    
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await fetch('/api/viabilidade/extract', {
+    updateProgress('Processando documento...', 30);
+
+    const response = await fetch('/api/extract-document', {
       method: 'POST',
       body: formData,
     });
 
-    clearInterval(progressInterval);
-    setUploadProgress(95);
+    updateProgress('Analisando conteúdo...', 60);
 
     if (!response.ok) {
       throw new Error(`Erro ${response.status}: ${response.statusText}`);
     }
 
     const result = await response.json();
-    setUploadProgress(100);
+    
+    updateProgress('Extraindo dados...', 80);
 
     if (result.ok && result.fields) {
-      const extractedData = {
-        productName: result.fields?.title || result.fields?.product_name || '',
-        hsCode: result.fields?.ncm || result.fields?.hs_code || '',
-        unitPrice: result.fields?.unit_price_usd || result.fields?.price || '',
-        quantity: result.fields?.quantity || result.fields?.qty || '',
-        weight: result.fields?.pesoKG || result.fields?.weight || '',
-        volume: result.fields?.volM3 || result.fields?.volume || '',
-        supplier: result.fields?.supplier || result.fields?.vendor || '',
-        origin: result.fields?.origin || result.fields?.country || '',
-        confidence: result.confidence || 0
-      };
+      // Mapear campos extraídos para o formato da calculadora
+      const extractedData = mapExtractedFields(result.fields);
+      
+      updateProgress('Preenchendo formulário...', 95);
 
-      // Atualizar formulário se disponível
+      // Atualizar formulário automaticamente
       if (setForm && form) {
         const updatedForm = { ...form };
         
-        if (extractedData.productName) updatedForm.descricaoProduto = extractedData.productName;
-        if (extractedData.hsCode) updatedForm.ncm = extractedData.hsCode.replace(/\D/g, '').substring(0, 8);
-        if (extractedData.unitPrice) {
-          const price = parseFloat(String(extractedData.unitPrice).replace(/[^\d.,]/g, '').replace(',', '.'));
-          if (!isNaN(price) && price > 0) updatedForm.precoUnitarioUsd = price;
-        }
-        if (extractedData.quantity) {
-          const qty = parseInt(String(extractedData.quantity).replace(/\D/g, ''));
-          if (!isNaN(qty) && qty > 0) updatedForm.quantidade = qty;
-        }
-        if (extractedData.weight) {
-          const weight = parseFloat(String(extractedData.weight).replace(/[^\d.,]/g, '').replace(',', '.'));
-          if (!isNaN(weight) && weight > 0) updatedForm.pesoTotalKg = weight;
-        }
+        // Aplicar dados extraídos ao formulário
+        Object.entries(extractedData).forEach(([key, value]) => {
+          if (value !== null && value !== undefined && value !== '') {
+            updatedForm[key] = value;
+          }
+        });
 
         setForm(updatedForm);
       }
 
-      onDataExtracted?.(extractedData);
+      updateProgress('Concluído!', 100);
+
+      // Preparar resumo dos dados extraídos
+      const extractionSummary = {
+        ...extractedData,
+        confidence: result.confidence || 0,
+        fileInfo: result.fileInfo,
+        processingTime: result.processingTime,
+        fieldsFound: Object.keys(result.fields).length,
+        missing: result.missing || []
+      };
+
+      onDataExtracted?.(extractionSummary);
       setUploadedFiles(prev => [...prev, file.name]);
       
+      // Mensagem baseada na confiança
       const confidence = result.confidence || 0;
-      if (confidence >= 70) {
-        setMessage(`✅ Dados extraídos com sucesso! Confiança: ${confidence}%`);
+      if (confidence >= 80) {
+        setMessage(`✅ Dados extraídos com alta precisão! Confiança: ${confidence}%`);
+      } else if (confidence >= 60) {
+        setMessage(`⚡ Dados extraídos com boa precisão. Confiança: ${confidence}%`);
       } else if (confidence >= 40) {
-        setMessage(`⚠️ Dados extraídos parcialmente. Confiança: ${confidence}%`);
+        setMessage(`⚠️ Dados extraídos parcialmente. Confiança: ${confidence}% - Revise os campos`);
       } else {
-        setMessage(`ℹ️ Poucos dados encontrados. Confiança: ${confidence}%`);
+        setMessage(`ℹ️ Poucos dados encontrados. Confiança: ${confidence}% - Complete manualmente`);
+      }
+
+      // Remover mensagem após 5 segundos
+      setTimeout(() => {
+        setMessage('');
+        setUploadProgress(0);
+        setProcessingStep('');
+      }, 5000);
+
+    } else {
+      throw new Error(result.error || 'Falha na extração de dados');
+    }
+  };
+
+  const mapExtractedFields = (fields: any) => {
+    const mapped: any = {};
+
+    // Mapear descrição do produto
+    if (fields.title || fields.product_name || fields.description) {
+      mapped.descricaoProduto = fields.title || fields.product_name || fields.description;
+    }
+
+    // Mapear NCM/HS Code
+    if (fields.ncm || fields.hs_code || fields.hscode) {
+      const ncmValue = fields.ncm || fields.hs_code || fields.hscode;
+      mapped.ncm = String(ncmValue).replace(/\D/g, '').substring(0, 8);
+    }
+
+    // Mapear preço unitário
+    if (fields.unit_price_usd || fields.price || fields.unit_price) {
+      const priceStr = String(fields.unit_price_usd || fields.price || fields.unit_price);
+      const price = parseFloat(priceStr.replace(/[^\d.,]/g, '').replace(',', '.'));
+      if (!isNaN(price) && price > 0) {
+        mapped.precoUnitarioUsd = price;
       }
     }
+
+    // Mapear quantidade
+    if (fields.quantity || fields.qty || fields.amount) {
+      const qtyStr = String(fields.quantity || fields.qty || fields.amount);
+      const qty = parseInt(qtyStr.replace(/\D/g, ''));
+      if (!isNaN(qty) && qty > 0) {
+        mapped.quantidade = qty;
+      }
+    }
+
+    // Mapear peso
+    if (fields.weight || fields.peso || fields.pesoKG || fields.weight_kg) {
+      const weightStr = String(fields.weight || fields.peso || fields.pesoKG || fields.weight_kg);
+      const weight = parseFloat(weightStr.replace(/[^\d.,]/g, '').replace(',', '.'));
+      if (!isNaN(weight) && weight > 0) {
+        mapped.pesoTotalKg = weight;
+      }
+    }
+
+    // Mapear volume
+    if (fields.volume || fields.volM3 || fields.volume_cbm || fields.cbm) {
+      const volumeStr = String(fields.volume || fields.volM3 || fields.volume_cbm || fields.cbm);
+      const volume = parseFloat(volumeStr.replace(/[^\d.,]/g, '').replace(',', '.'));
+      if (!isNaN(volume) && volume > 0) {
+        mapped.volumeTotalCbm = volume;
+      }
+    }
+
+    // Informações adicionais (não mapeadas diretamente para o form)
+    mapped.extractedInfo = {
+      supplier: fields.supplier || fields.vendor || fields.fornecedor,
+      origin: fields.origin || fields.country || fields.country_origin,
+      incoterm: fields.incoterm || fields.terms,
+      currency: fields.currency || fields.moeda,
+      total_value: fields.total_value || fields.valor_total
+    };
+
+    return mapped;
   };
 
   const processSpreadsheet = async (file: File, progressInterval: NodeJS.Timeout) => {
@@ -274,17 +341,9 @@ export default function UnifiedUpload({
     setDragActive(false);
   };
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
   return (
     <div className="space-y-4">
-      {/* Header informativo */}
+      {/* Header informativo melhorado */}
       {type === 'invoice' && (
         <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-lg p-4">
           <div className="flex items-start space-x-3">
@@ -293,7 +352,7 @@ export default function UnifiedUpload({
             </div>
             <div className="flex-1">
               <h3 className="text-sm font-semibold text-blue-900 mb-1">
-                Extração Automática de Dados
+                🤖 Extração Automática Inteligente
               </h3>
               <p className="text-sm text-blue-700 mb-2">
                 {config.description}
@@ -310,7 +369,7 @@ export default function UnifiedUpload({
         </div>
       )}
 
-      {/* Área de upload */}
+      {/* Área de upload melhorada */}
       <div className="border border-gray-200 rounded-lg p-6 space-y-4 bg-white">
         <div className="flex items-center space-x-2">
           <i className="ri-upload-cloud-2-line text-xl text-blue-600"></i>
@@ -358,57 +417,57 @@ export default function UnifiedUpload({
             }`}
           >
             <i className={`${uploading ? 'ri-loader-4-line animate-spin' : 'ri-upload-line'} mr-2`}></i>
-            {uploading ? 'Enviando...' : 'Selecionar Arquivos'}
+            {uploading ? 'Processando...' : 'Selecionar Arquivos'}
           </label>
         </div>
 
-        {/* Barra de progresso */}
+        {/* Barra de progresso melhorada */}
         {uploading && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-blue-600">
-                {uploadProgress < 30 ? 'Enviando arquivo...' :
-                 uploadProgress < 60 ? 'Processando...' :
-                 uploadProgress < 90 ? 'Extraindo dados...' :
-                 'Finalizando...'}
+              <span className="text-blue-600 flex items-center">
+                <i className="ri-loader-4-line mr-2 animate-spin"></i>
+                {processingStep}
               </span>
-              <span className="text-blue-600">{uploadProgress}%</span>
+              <span className="text-blue-600 font-medium">{uploadProgress}%</span>
             </div>
-            <div className="w-full bg-gray-200 rounded-full h-2">
+            <div className="w-full bg-gray-200 rounded-full h-3">
               <div 
-                className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                className="bg-gradient-to-r from-blue-500 to-blue-600 h-3 rounded-full transition-all duration-500 ease-out"
                 style={{ width: `${uploadProgress}%` }}
               ></div>
             </div>
           </div>
         )}
 
-        {/* Mensagem de status */}
+        {/* Mensagem de status melhorada */}
         {message && (
-          <div className={`text-sm p-3 rounded-lg border ${
-            message.includes('✅') 
-              ? 'bg-green-50 text-green-700 border-green-200' 
+          <div className={`text-sm p-4 rounded-lg border-l-4 ${
+            message.includes('✅') || message.includes('⚡') 
+              ? 'bg-green-50 text-green-800 border-green-400' 
               : message.includes('❌')
-              ? 'bg-red-50 text-red-700 border-red-200'
+              ? 'bg-red-50 text-red-800 border-red-400'
               : message.includes('⚠️')
-              ? 'bg-yellow-50 text-yellow-700 border-yellow-200'
-              : 'bg-blue-50 text-blue-700 border-blue-200'
+              ? 'bg-yellow-50 text-yellow-800 border-yellow-400'
+              : 'bg-blue-50 text-blue-800 border-blue-400'
           }`}>
-            {message}
+            <div className="flex items-center">
+              <span className="font-medium">{message}</span>
+            </div>
           </div>
         )}
 
-        {/* Lista de arquivos enviados */}
+        {/* Lista de arquivos processados */}
         {uploadedFiles.length > 0 && (
-          <div className="bg-green-50 border border-green-200 rounded-lg p-3">
-            <h4 className="text-sm font-medium text-green-900 mb-2">
-              <i className="ri-check-circle-line mr-1"></i>
-              Arquivos processados:
+          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+            <h4 className="text-sm font-medium text-green-900 mb-2 flex items-center">
+              <i className="ri-check-circle-line mr-2"></i>
+              Arquivos processados com sucesso:
             </h4>
             <ul className="text-sm text-green-700 space-y-1">
               {uploadedFiles.map((fileName, index) => (
                 <li key={index} className="flex items-center">
-                  <i className="ri-file-line mr-2"></i>
+                  <i className="ri-file-check-line mr-2"></i>
                   {fileName}
                 </li>
               ))}
@@ -416,29 +475,31 @@ export default function UnifiedUpload({
           </div>
         )}
 
-        {/* Informações de suporte */}
-        <div className="text-xs text-gray-500 space-y-1">
-          <p>📁 <strong>Tipos permitidos:</strong> {config.acceptedTypes.join(', ')}</p>
-          <p>📏 <strong>Tamanho máximo:</strong> {config.maxSize}MB por arquivo</p>
-          <p>🔒 <strong>Segurança:</strong> Arquivos privados e criptografados</p>
-          {type === 'invoice' && (
-            <p>✨ <strong>Extração automática:</strong> NCM, preços, quantidades e fornecedor</p>
-          )}
-        </div>
-
-        {/* Guia de formato para planilhas */}
-        {type === 'spreadsheet' && (
-          <div className="mt-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
-            <h4 className="text-sm font-medium text-blue-900 mb-2">Formato esperado:</h4>
-            <div className="text-xs text-blue-800 space-y-1">
-              <div>• <strong>NCM:</strong> 8 dígitos (ex: 84433210)</div>
-              <div>• <strong>Valor FOB:</strong> em USD (ex: 1500.50)</div>
-              <div>• <strong>UF destino:</strong> sigla (ex: SP)</div>
-              <div>• <strong>Peso:</strong> em kg (opcional)</div>
-              <div>• <strong>Descrição:</strong> produto (opcional)</div>
+        {/* Guia de formatação para invoices */}
+        {type === 'invoice' && (
+          <div className="bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-200 rounded-lg p-4">
+            <h4 className="text-sm font-semibold text-purple-900 mb-2 flex items-center">
+              <i className="ri-lightbulb-line mr-2"></i>
+              Dicas para melhor extração:
+            </h4>
+            <div className="text-xs text-purple-800 space-y-1">
+              <div>• <strong>Estrutura clara:</strong> Use invoices com campos bem definidos</div>
+              <div>• <strong>Qualidade:</strong> PDFs com texto selecionável funcionam melhor</div>
+              <div>• <strong>Dados obrigatórios:</strong> NCM/HS Code, quantidade, preço unitário</div>
+              <div>• <strong>Formatos aceitos:</strong> Invoice comercial, Proforma, Packing List</div>
             </div>
           </div>
         )}
+
+        {/* Informações técnicas */}
+        <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3 space-y-1">
+          <p>📁 <strong>Tipos permitidos:</strong> {config.acceptedTypes.join(', ')}</p>
+          <p>📏 <strong>Tamanho máximo:</strong> {config.maxSize}MB por arquivo</p>
+          <p>🔒 <strong>Segurança:</strong> Processamento local, dados privados e criptografados</p>
+          {type === 'invoice' && (
+            <p>🤖 <strong>IA Integrada:</strong> Reconhecimento automático de campos e preenchimento inteligente</p>
+          )}
+        </div>
       </div>
     </div>
   );
